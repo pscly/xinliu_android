@@ -92,6 +92,8 @@ data class EditorUiState(
      * - 为空：说明没展示过（例如设置里关了自动时间戳），保存时沿用旧逻辑兜底补一行。
      */
     val autoStampLine: String? = null,
+    /** 当前是否存在未保存的改动（新建态看是否有正文/附件，编辑态相对加载基线比对）。 */
+    val hasUnsavedChanges: Boolean = false,
 )
 
 sealed interface EditorEvent {
@@ -120,6 +122,20 @@ class EditorViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(EditorUiState(uuid = uuidArg))
     private var boundKey: EditorKey? = null
     private var memoLoadStartedFor: String? = null
+    private var baselineText: String? = null
+    private var baselineAttachmentKeys: List<String> = emptyList()
+
+    private fun computeUnsavedChanges(
+        uuid: String?,
+        visibleText: String,
+        attachments: List<EditorAttachmentUi>,
+    ): Boolean {
+        if (uuid.isNullOrBlank()) {
+            return !LeadingTimeStamp.bodyIsBlank(visibleText) || attachments.isNotEmpty()
+        }
+        val base = baselineText ?: return false
+        return visibleText != base || attachments.map { it.key } != baselineAttachmentKeys
+    }
 
     val uiState: StateFlow<EditorUiState> = _uiState.asStateFlow()
 
@@ -166,9 +182,12 @@ class EditorViewModel @Inject constructor(
                     attachmentsEditable = isInitiallyEditable(memo),
                     lastSyncError = memo.lastSyncError,
                     loadError = null,
+                    hasUnsavedChanges = false,
                 )
             }
             applyAutoTagLineVisibility()
+            baselineText = _uiState.value.content.text
+            baselineAttachmentKeys = attachmentsUi.map { it.key }
             schedulePrefetchAttachmentCache()
         }
     }
@@ -358,6 +377,8 @@ class EditorViewModel @Inject constructor(
                             it.devShowAutoTagLineInView
                         }
                     val displayText = if (showLine) text else split.visibleText
+                    baselineText = displayText
+                    baselineAttachmentKeys = attachmentsUi.map { it.key }
                     it.copy(
                         uuid = memo.uuid,
                         serverId = memo.serverId,
@@ -373,6 +394,7 @@ class EditorViewModel @Inject constructor(
                         canEdit = canEdit,
                         attachmentsEditable = canEdit,
                         lastSyncError = memo.lastSyncError,
+                        hasUnsavedChanges = false,
                         loadError = null,
                     )
                 }
@@ -470,6 +492,22 @@ class EditorViewModel @Inject constructor(
         onContentChange(TextFieldValue(text = nextText, selection = TextRange(nextCursor)))
     }
 
+    /** 在当前行首或新行插入 Markdown 待办清单前缀 `- [ ] `。 */
+    fun insertChecklistItem() {
+        val state = _uiState.value
+        if (!state.canEdit || state.isSaving) return
+
+        val value = state.content
+        val text = value.text
+        val start = minOf(value.selection.start, value.selection.end).coerceIn(0, text.length)
+        val end = maxOf(value.selection.start, value.selection.end).coerceIn(0, text.length)
+        val atLineStart = start == 0 || text.getOrNull(start - 1) == '\n'
+        val insertText = if (atLineStart) "- [ ] " else "\n- [ ] "
+        val nextText = text.replaceRange(start, end, insertText)
+        val nextCursor = start + insertText.length
+        onContentChange(TextFieldValue(text = nextText, selection = TextRange(nextCursor)))
+    }
+
     private fun insertLineAtSelection(
         value: TextFieldValue,
         line: String,
@@ -551,6 +589,7 @@ class EditorViewModel @Inject constructor(
                 hiddenAutoTagLines = nextHidden,
                 tagSourceText = nextSource,
                 tagSuggestions = suggestions,
+                hasUnsavedChanges = computeUnsavedChanges(it.uuid, nextValue.text, it.attachments),
             )
         }
     }
@@ -559,7 +598,13 @@ class EditorViewModel @Inject constructor(
         val value = _uiState.value.content
         val prefix = TagCompletion.findTagPrefix(value) ?: return
         val next = TagCompletion.applySuggestion(value = value, tag = tag, prefix = prefix)
-        _uiState.update { it.copy(content = next, tagSuggestions = emptyList()) }
+        _uiState.update {
+            it.copy(
+                content = next,
+                tagSuggestions = emptyList(),
+                hasUnsavedChanges = computeUnsavedChanges(it.uuid, next.text, it.attachments),
+            )
+        }
     }
 
     fun addResource(uri: String) {
@@ -570,18 +615,20 @@ class EditorViewModel @Inject constructor(
                 state
             } else {
                 val now = System.currentTimeMillis()
+                val nextAttachments =
+                    state.attachments +
+                        EditorAttachmentUi(
+                            key = uri,
+                            localUri = uri,
+                            cacheUri = null,
+                            remoteName = null,
+                            filename = null,
+                            mimeType = null,
+                            createdAt = now,
+                        )
                 state.copy(
-                    attachments =
-                        state.attachments +
-                            EditorAttachmentUi(
-                                key = uri,
-                                localUri = uri,
-                                cacheUri = null,
-                                remoteName = null,
-                                filename = null,
-                                mimeType = null,
-                                createdAt = now,
-                            ),
+                    attachments = nextAttachments,
+                    hasUnsavedChanges = computeUnsavedChanges(state.uuid, state.content.text, nextAttachments),
                 )
             }
         }
@@ -595,7 +642,11 @@ class EditorViewModel @Inject constructor(
     fun removeAttachment(key: String) {
         _uiState.update { state ->
             if (!state.attachmentsEditable) return@update state
-            state.copy(attachments = state.attachments.filterNot { it.key == key })
+            val nextAttachments = state.attachments.filterNot { it.key == key }
+            state.copy(
+                attachments = nextAttachments,
+                hasUnsavedChanges = computeUnsavedChanges(state.uuid, state.content.text, nextAttachments),
+            )
         }
     }
 
@@ -609,7 +660,10 @@ class EditorViewModel @Inject constructor(
             val list = state.attachments.toMutableList()
             val item = list.removeAt(from)
             list.add(to, item)
-            state.copy(attachments = list)
+            state.copy(
+                attachments = list,
+                hasUnsavedChanges = computeUnsavedChanges(state.uuid, state.content.text, list),
+            )
         }
     }
 

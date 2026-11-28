@@ -16,11 +16,17 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import cc.pscly.onememos.ui.component.InkHairlineDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -414,6 +420,14 @@ private fun IntegerLimitSlider(
         valueRange = 0f..maximum.toFloat(),
         steps = if (maximum == defaultMaximum) defaultSteps else 0,
         enabled = enabled,
+        colors =
+            SliderDefaults.colors(
+                thumbColor = MaterialTheme.colorScheme.primary,
+                activeTrackColor = MaterialTheme.colorScheme.primary,
+                inactiveTrackColor = MaterialTheme.colorScheme.surfaceVariant,
+                activeTickColor = Color.Transparent,
+                inactiveTickColor = Color.Transparent,
+            ),
         modifier = Modifier.testTag(tag),
     )
 }
@@ -432,50 +446,58 @@ private fun CleanupSection(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
-    CleanupActionCard(
-        title = stringResource(R.string.settings_storage_clear_images),
-        detail = stringResource(R.string.settings_storage_clear_images_summary),
-        tag = "settings_storage_clear_images",
-        enabled = !disabled,
-        onClick = { onAction(StorageOfflineUiAction.RequestClearImageCache) },
-    )
-    CleanupActionCard(
-        title = stringResource(R.string.settings_storage_clear_attachments),
-        detail = stringResource(R.string.settings_storage_clear_attachments_summary),
-        tag = "settings_storage_clear_attachments",
-        enabled = !disabled,
-        onClick = { onAction(StorageOfflineUiAction.RequestClearAttachmentCache) },
-    )
-    CleanupActionCard(
-        title = stringResource(R.string.settings_storage_clear_all),
-        detail = stringResource(R.string.settings_storage_clear_all_summary),
-        tag = "settings_storage_clear_all",
-        enabled = !disabled,
-        onClick = { onAction(StorageOfflineUiAction.RequestClearAllCache) },
-    )
+    InkCard(
+        contentPadding = PaddingValues(horizontal = InkSpacing.CardPaddingH, vertical = InkSpacing.X6),
+    ) {
+        CleanupActionRow(
+            title = stringResource(R.string.settings_storage_clear_images),
+            detail = stringResource(R.string.settings_storage_clear_images_summary),
+            tag = "settings_storage_clear_images",
+            enabled = !disabled,
+            onClick = { onAction(StorageOfflineUiAction.RequestClearImageCache) },
+        )
+        InkHairlineDivider()
+        CleanupActionRow(
+            title = stringResource(R.string.settings_storage_clear_attachments),
+            detail = stringResource(R.string.settings_storage_clear_attachments_summary),
+            tag = "settings_storage_clear_attachments",
+            enabled = !disabled,
+            onClick = { onAction(StorageOfflineUiAction.RequestClearAttachmentCache) },
+        )
+        InkHairlineDivider()
+        CleanupActionRow(
+            title = stringResource(R.string.settings_storage_clear_all),
+            detail = stringResource(R.string.settings_storage_clear_all_summary),
+            tag = "settings_storage_clear_all",
+            enabled = !disabled,
+            onClick = { onAction(StorageOfflineUiAction.RequestClearAllCache) },
+        )
+    }
 }
 
 @Composable
-private fun CleanupActionCard(
+private fun CleanupActionRow(
     title: String,
     detail: String,
     tag: String,
     enabled: Boolean,
     onClick: () -> Unit,
 ) {
-    InkCard(
-        onClick = onClick,
-        enabled = enabled,
+    Column(
         modifier =
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = InkSpacing.TouchTargetMin)
+                .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+                .padding(vertical = InkSpacing.X8)
                 .testTag(tag),
+        verticalArrangement = Arrangement.spacedBy(InkSpacing.X2),
     ) {
         Text(
             text = title,
             style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.error,
+            fontWeight = FontWeight.SemiBold,
+            color = if (enabled) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Text(
             text = detail,

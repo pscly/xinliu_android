@@ -189,7 +189,7 @@ internal fun MemoItem(
                 memo.plainPreview.ifBlank { MarkdownDeriver.plainPreview(XinliuRelationMarker.stripAllForRead(memo.content), maxChars = 320) }
             }
         val plainPreview =
-            remember(basePlainPreview, memo.uuid, memo.updatedAt, showAutoTagLineInHome, autoTagKeywords, contentPlaceholder) {
+            remember(basePlainPreview, memo.uuid, memo.updatedAt, showAutoTagLineInHome, autoTagKeywords, contentPlaceholder, visibleTags) {
                 val p =
                     if (showAutoTagLineInHome) {
                         basePlainPreview
@@ -207,7 +207,7 @@ internal fun MemoItem(
                             else -> basePlainPreview
                         }
                     }
-                p.ifBlank { contentPlaceholder }
+                TrailingTagPreviewStripper.strip(p, visibleTags).ifBlank { contentPlaceholder }
             }
 
         // 正文第一眼：卡片顶部直接呈现随笔正文，无多余元信息行压在上方。
@@ -215,16 +215,19 @@ internal fun MemoItem(
         val readingConfig = LocalReadingConfig.current
         if (enableRichPreview) {
             val displayMarkdown =
-                remember(memo.uuid, memo.updatedAt, showAutoTagLineInHome, autoTagKeywords) {
+                remember(memo.uuid, memo.updatedAt, showAutoTagLineInHome, autoTagKeywords, visibleTags) {
                     val afterAutoTag =
                         if (showAutoTagLineInHome) memo.content else AutoTagLineHider.hideFast(memo.content, autoTagKeywords)
                     // 列表卡片自带时间锚点：若正文以自动时间戳开头且后续有正文，预览时隐去重复时间戳行（不改原文）。
                     val bodyStart = LeadingTimeStamp.bodyStart(afterAutoTag)
-                    if (bodyStart > 0 && afterAutoTag.substring(bodyStart).isNotBlank()) {
-                        afterAutoTag.substring(bodyStart)
-                    } else {
-                        afterAutoTag
-                    }
+                    val withoutLeadStamp =
+                        if (bodyStart > 0 && afterAutoTag.substring(bodyStart).isNotBlank()) {
+                            afterAutoTag.substring(bodyStart)
+                        } else {
+                            afterAutoTag
+                        }
+                    // 若末尾 `#标签` 已在下方芯片展示，列表预览温和去重（不改原文）。
+                    TrailingTagPreviewStripper.strip(withoutLeadStamp, visibleTags)
                 }
             MarkdownPreview(
                 markdown = displayMarkdown,

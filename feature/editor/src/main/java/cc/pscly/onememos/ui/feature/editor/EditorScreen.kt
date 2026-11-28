@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -39,8 +41,10 @@ import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.KeyboardHide
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Unarchive
+import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -65,6 +69,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -706,6 +711,8 @@ fun EditorScreen(
                     }
 
                 if (uiState.canEdit) {
+                    val keyboardController = LocalSoftwareKeyboardController.current
+                    val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
                     InkEditorToolbar(
                         leadingActions = {
                             IconButton(
@@ -720,6 +727,20 @@ fun EditorScreen(
                                     text = "#",
                                     style = MaterialTheme.typography.titleMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+
+                            IconButton(
+                                enabled = !uiState.isSaving,
+                                onClick = {
+                                    haptics.tick()
+                                    viewModel.insertChecklistItem()
+                                },
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.CheckBox,
+                                    contentDescription = "插入待办清单",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
 
@@ -782,12 +803,27 @@ fun EditorScreen(
                             }
                         },
                         trailingAction = {
-                            SealButton(
-                                text = "录",
-                                size = InkSpacing.SealIconSize,
-                                enabled = !uiState.isSaving,
-                                onClick = viewModel::save,
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(InkSpacing.X4),
+                            ) {
+                                if (imeVisible) {
+                                    IconButton(onClick = { keyboardController?.hide() }) {
+                                        Icon(
+                                            imageVector = Icons.Filled.KeyboardHide,
+                                            contentDescription = "收起键盘",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                                SealButton(
+                                    text = "录",
+                                    size = InkSpacing.SealIconSize,
+                                    enabled = !uiState.isSaving,
+                                    emphasized = uiState.hasUnsavedChanges,
+                                    onClick = viewModel::save,
+                                )
+                            }
                         },
                     )
                 } else {

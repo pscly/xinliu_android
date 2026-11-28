@@ -3,7 +3,9 @@ package cc.pscly.onememos.ui.component
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -31,6 +33,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import cc.pscly.onememos.ui.accessibility.PaperInkFocusIndicator
 import cc.pscly.onememos.ui.accessibility.ReducedMotion
+import cc.pscly.onememos.ui.theme.InkBorder
 import cc.pscly.onememos.ui.theme.InkMotion
 import cc.pscly.onememos.ui.theme.InkShape
 import cc.pscly.onememos.ui.theme.InkSpacing
@@ -43,6 +46,7 @@ fun SealButton(
     modifier: Modifier = Modifier,
     size: Dp = InkSpacing.SealButtonSize,
     enabled: Boolean = true,
+    emphasized: Boolean = true,
     contentDescription: String = text,
     onClick: () -> Unit,
 ) {
@@ -64,19 +68,28 @@ fun SealButton(
             MaterialTheme.typography.titleLarge
         }
     val shape = InkShape.sealFor(size)
-    // 禁用：容器/内容取 LocalInkDisabledColors（M3 onSurface×0.12 / ×0.38），
-    // 替换旧的 outline 底 + 仍用 onPrimary 前景（见 DESIGN.md §8.2）。
+    // 禁用：容器/内容取 LocalInkDisabledColors（M3 onSurface×0.12 / ×0.38）；
+    // 柔和态（emphasized = false）：用于编辑器无未保存改动时退后为朱砂细描边，避免抢视线。
     val containerColor =
-        if (enabled) {
-            MaterialTheme.colorScheme.primary
-        } else {
-            disabledColors.container
+        when {
+            !enabled -> disabledColors.container
+            emphasized -> MaterialTheme.colorScheme.primary
+            else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.07f)
         }
     val contentColor =
-        if (enabled) {
-            MaterialTheme.colorScheme.onPrimary
+        when {
+            !enabled -> disabledColors.content
+            emphasized -> MaterialTheme.colorScheme.onPrimary
+            else -> MaterialTheme.colorScheme.primary
+        }
+    val calmBorder =
+        if (enabled && !emphasized) {
+            BorderStroke(
+                width = InkBorder.Hairline,
+                color = MaterialTheme.colorScheme.primary.copy(alpha = InkBorder.OutlineSelected),
+            )
         } else {
-            disabledColors.content
+            null
         }
 
     // 外层保证 ≥48dp 触控区；内层保留视觉 size（可小于 48dp）。
@@ -113,6 +126,7 @@ fun SealButton(
                     }
                     .clip(shape)
                     .background(containerColor)
+                    .then(if (calmBorder != null) Modifier.border(calmBorder, shape) else Modifier)
                     .then(
                         with(PaperInkFocusIndicator) {
                             Modifier.paperInkFocusBorder(

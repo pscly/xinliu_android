@@ -28,8 +28,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -48,6 +46,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cc.pscly.onememos.ui.component.InkCard
+import cc.pscly.onememos.ui.component.InkSegmentedTabs
 import cc.pscly.onememos.ui.theme.InkBorder
 import cc.pscly.onememos.ui.theme.InkSpacing
 import kotlinx.coroutines.flow.collectLatest
@@ -109,7 +108,7 @@ internal fun AuthScreenContent(
     Scaffold(
         topBar = {
             PaperInkTopAppBar(
-                title = { Text("登录") },
+                title = { Text("登录", style = MaterialTheme.typography.titleLarge) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
@@ -127,18 +126,13 @@ internal fun AuthScreenContent(
                 .padding(horizontal = InkSpacing.X16, vertical = InkSpacing.X12),
             verticalArrangement = Arrangement.spacedBy(InkSpacing.X14),
         ) {
-            TabRow(selectedTabIndex = if (uiState.tab == AuthTab.BACKEND) 0 else 1) {
-                Tab(
-                    selected = uiState.tab == AuthTab.BACKEND,
-                    onClick = { onTabSelected(AuthTab.BACKEND) },
-                    text = { Text("账号登录") },
-                )
-                Tab(
-                    selected = uiState.tab == AuthTab.CUSTOM,
-                    onClick = { onTabSelected(AuthTab.CUSTOM) },
-                    text = { Text("访问令牌") },
-                )
-            }
+            InkSegmentedTabs(
+                tabs = listOf("账号登录", "访问令牌"),
+                selectedIndex = if (uiState.tab == AuthTab.BACKEND) 0 else 1,
+                onSelect = { index ->
+                    onTabSelected(if (index == 0) AuthTab.BACKEND else AuthTab.CUSTOM)
+                },
+            )
 
             when (uiState.tab) {
                 AuthTab.BACKEND ->

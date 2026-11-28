@@ -42,6 +42,10 @@ import cc.pscly.onememos.ui.component.InkCard
 import cc.pscly.onememos.ui.component.InkLoading
 import cc.pscly.onememos.ui.component.InkSectionHeader
 import cc.pscly.onememos.ui.component.InkSettingsPage
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
+import cc.pscly.onememos.ui.theme.InkBorder
+import cc.pscly.onememos.ui.theme.InkShape
 import cc.pscly.onememos.ui.theme.InkSpacing
 
 @Composable
@@ -168,10 +172,27 @@ private fun ChoiceRow(
     InkCard(
         onClick = onClick,
         enabled = enabled,
-        modifier = Modifier.heightIn(min = InkSpacing.TouchTargetMin).testTag(tag).semantics {
-            this.selected = selected
-            stateDescription = state
-        },
+        modifier =
+            Modifier
+                .heightIn(min = InkSpacing.TouchTargetMin)
+                .then(
+                    if (selected) {
+                        Modifier.border(
+                            BorderStroke(
+                                InkBorder.Hairline,
+                                MaterialTheme.colorScheme.primary.copy(alpha = InkBorder.OutlineSelected),
+                            ),
+                            InkShape.Card,
+                        )
+                    } else {
+                        Modifier
+                    },
+                )
+                .testTag(tag)
+                .semantics {
+                    this.selected = selected
+                    stateDescription = state
+                },
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -179,10 +200,17 @@ private fun ChoiceRow(
                 Text(
                     text = summary,
                     style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
-            Text(state, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = InkSpacing.X12))
+            Text(
+                text = state,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = InkSpacing.X12),
+            )
         }
     }
 }

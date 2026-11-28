@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package cc.pscly.onememos.ui.feature.settings.record
 
 import android.Manifest
@@ -5,28 +7,30 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.PackageManager
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -41,7 +45,6 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cc.pscly.onememos.domain.model.MemoVisibility
@@ -51,9 +54,14 @@ import cc.pscly.onememos.domain.settings.RecordEditingSettingsSnapshot
 import cc.pscly.onememos.domain.settings.SettingsCapabilityError
 import cc.pscly.onememos.feature.settings.R
 import cc.pscly.onememos.ui.component.InkCard
+import cc.pscly.onememos.ui.component.InkHairlineDivider
 import cc.pscly.onememos.ui.component.InkLoading
+import cc.pscly.onememos.ui.component.InkSectionHeader
 import cc.pscly.onememos.ui.component.InkSettingsPage
+import cc.pscly.onememos.ui.theme.InkBorder
+import cc.pscly.onememos.ui.theme.InkShape
 import cc.pscly.onememos.ui.theme.InkSpacing
+import cc.pscly.onememos.ui.theme.LocalInkDisabledColors
 
 @Composable
 fun RecordEditingScreen(
@@ -137,59 +145,79 @@ private fun RecordSettings(
     writesEnabled: Boolean,
     onSubmit: (RecordEditingSettingsCommand) -> Unit,
 ) {
+    InkSectionHeader(title = "可见性与检索")
     VisibilitySettings(
         snapshot = snapshot,
         enabled = writesEnabled,
         onSubmit = onSubmit,
     )
-    SwitchSetting(
-        title = stringResource(R.string.settings_record_regex_title),
-        description = stringResource(R.string.settings_record_regex_description),
-        checked = snapshot.regexSearchEnabled,
-        enabled = writesEnabled,
-        testTag = "settings_record_regex",
-        onCheckedChange = {
-            onSubmit(RecordEditingSettingsCommand.SetRegexSearchEnabled(it))
-        },
-    )
-    SwitchSetting(
-        title = stringResource(R.string.settings_record_tag_counts_title),
-        description = stringResource(R.string.settings_record_tag_counts_description),
-        checked = snapshot.showTagCounts,
-        enabled = writesEnabled,
-        testTag = "settings_record_tag_counts",
-        onCheckedChange = {
-            onSubmit(RecordEditingSettingsCommand.SetShowTagCounts(it))
-        },
-    )
-    QuickInsertSettings(
-        snapshot = snapshot,
-        enabled = writesEnabled,
-        onSubmit = onSubmit,
-    )
-    SwitchSetting(
-        title = stringResource(R.string.settings_record_auto_stamp_title),
-        description = stringResource(R.string.settings_record_auto_stamp_description),
-        checked = snapshot.autoInsertTimestamp,
-        enabled = writesEnabled,
-        testTag = "settings_record_auto_stamp",
-        onCheckedChange = {
-            onSubmit(RecordEditingSettingsCommand.SetAutoInsertTimestamp(it))
-        },
-    )
+    InkCard(
+        contentPadding = PaddingValues(horizontal = InkSpacing.CardPaddingH, vertical = InkSpacing.X8),
+    ) {
+        SwitchSettingHeader(
+            title = stringResource(R.string.settings_record_regex_title),
+            description = stringResource(R.string.settings_record_regex_description),
+            checked = snapshot.regexSearchEnabled,
+            enabled = writesEnabled,
+            testTag = "settings_record_regex",
+            onCheckedChange = {
+                onSubmit(RecordEditingSettingsCommand.SetRegexSearchEnabled(it))
+            },
+        )
+        Spacer(modifier = Modifier.height(InkSpacing.X8))
+        InkHairlineDivider()
+        Spacer(modifier = Modifier.height(InkSpacing.X8))
+        SwitchSettingHeader(
+            title = stringResource(R.string.settings_record_tag_counts_title),
+            description = stringResource(R.string.settings_record_tag_counts_description),
+            checked = snapshot.showTagCounts,
+            enabled = writesEnabled,
+            testTag = "settings_record_tag_counts",
+            onCheckedChange = {
+                onSubmit(RecordEditingSettingsCommand.SetShowTagCounts(it))
+            },
+        )
+    }
+
+    InkSectionHeader(title = "落笔与时间戳")
     val context = LocalContext.current
-    SwitchSetting(
-        title = stringResource(R.string.settings_record_auto_location_title),
-        description = stringResource(R.string.settings_record_auto_location_description),
-        checked = snapshot.autoAppendLocation,
-        enabled = writesEnabled,
-        testTag = "settings_record_auto_location",
-        onCheckedChange = { enabled ->
-            onSubmit(RecordEditingSettingsCommand.SetAutoAppendLocation(enabled))
-            // 打开开关时顺手申请定位权限；用户拒绝也不影响保存（保存时会跳过位置）。
-            if (enabled) ensureLocationPermission(context)
-        },
-    )
+    InkCard(
+        contentPadding = PaddingValues(horizontal = InkSpacing.CardPaddingH, vertical = InkSpacing.X8),
+    ) {
+        SwitchSettingHeader(
+            title = stringResource(R.string.settings_record_auto_stamp_title),
+            description = stringResource(R.string.settings_record_auto_stamp_description),
+            checked = snapshot.autoInsertTimestamp,
+            enabled = writesEnabled,
+            testTag = "settings_record_auto_stamp",
+            onCheckedChange = {
+                onSubmit(RecordEditingSettingsCommand.SetAutoInsertTimestamp(it))
+            },
+        )
+        Spacer(modifier = Modifier.height(InkSpacing.X8))
+        InkHairlineDivider()
+        Spacer(modifier = Modifier.height(InkSpacing.X8))
+        SwitchSettingHeader(
+            title = stringResource(R.string.settings_record_auto_location_title),
+            description = stringResource(R.string.settings_record_auto_location_description),
+            checked = snapshot.autoAppendLocation,
+            enabled = writesEnabled,
+            testTag = "settings_record_auto_location",
+            onCheckedChange = { enabled ->
+                onSubmit(RecordEditingSettingsCommand.SetAutoAppendLocation(enabled))
+                // 打开开关时顺手申请定位权限；用户拒绝也不影响保存（保存时会跳过位置）。
+                if (enabled) ensureLocationPermission(context)
+            },
+        )
+        Spacer(modifier = Modifier.height(InkSpacing.X8))
+        InkHairlineDivider()
+        Spacer(modifier = Modifier.height(InkSpacing.X8))
+        QuickInsertSectionBody(
+            snapshot = snapshot,
+            enabled = writesEnabled,
+            onSubmit = onSubmit,
+        )
+    }
 }
 
 @Composable
@@ -203,7 +231,12 @@ private fun VisibilitySettings(
             title = stringResource(R.string.settings_record_visibility_title),
             description = stringResource(R.string.settings_record_visibility_description),
         )
-        Column(modifier = Modifier.selectableGroup()) {
+        Spacer(modifier = Modifier.height(InkSpacing.X10))
+        FlowRow(
+            modifier = Modifier.fillMaxWidth().selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(InkSpacing.X8),
+            verticalArrangement = Arrangement.spacedBy(InkSpacing.X4),
+        ) {
             VisibilityOption(
                 label = stringResource(R.string.settings_record_visibility_private),
                 selected = snapshot.defaultVisibility == MemoVisibility.PRIVATE,
@@ -241,13 +274,36 @@ private fun VisibilityOption(
     selected: Boolean,
     enabled: Boolean,
     testTag: String,
+    fillWidth: Boolean = false,
     onClick: () -> Unit,
 ) {
-    Row(
+    val scheme = MaterialTheme.colorScheme
+    val disabledColors = LocalInkDisabledColors.current
+    val bgColor =
+        when {
+            !enabled -> disabledColors.container
+            selected -> scheme.primary.copy(alpha = InkBorder.ChipFillSelected)
+            else -> scheme.surfaceVariant.copy(alpha = 0.45f)
+        }
+    val fgColor =
+        when {
+            !enabled -> disabledColors.content
+            selected -> scheme.primary
+            else -> scheme.onSurface
+        }
+    val borderColor =
+        when {
+            !enabled -> disabledColors.content
+            selected -> scheme.primary.copy(alpha = InkBorder.OutlineSelected)
+            else -> scheme.outline.copy(alpha = InkBorder.CardOutlineScroll)
+        }
+
+    Box(
         modifier =
             Modifier
-                .fillMaxWidth()
-                .heightIn(min = InkSpacing.TouchTargetMin)
+                .then(if (fillWidth) Modifier.fillMaxWidth() else Modifier)
+                .minimumInteractiveComponentSize()
+                .defaultMinSize(minWidth = InkSpacing.TouchTargetMin, minHeight = InkSpacing.TouchTargetMin)
                 .selectable(
                     selected = selected,
                     enabled = enabled,
@@ -255,93 +311,81 @@ private fun VisibilityOption(
                     onClick = onClick,
                 )
                 .testTag(testTag),
-        verticalAlignment = Alignment.CenterVertically,
+        contentAlignment = if (fillWidth) Alignment.CenterStart else Alignment.Center,
     ) {
-        RadioButton(
-            selected = selected,
-            onClick = null,
-            enabled = enabled,
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyLarge,
-            modifier = Modifier.weight(1f),
-        )
+        Surface(
+            modifier = if (fillWidth) Modifier.fillMaxWidth() else Modifier,
+            shape = InkShape.Chip,
+            color = bgColor,
+            contentColor = fgColor,
+            border = BorderStroke(InkBorder.Hairline, borderColor),
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                modifier =
+                    Modifier
+                        .then(if (fillWidth) Modifier.fillMaxWidth() else Modifier)
+                        .padding(horizontal = InkSpacing.ChipPaddingH, vertical = InkSpacing.ChipPaddingV),
+            )
+        }
     }
 }
 
 @Composable
-private fun SwitchSetting(
-    title: String,
-    description: String,
-    checked: Boolean,
-    enabled: Boolean,
-    testTag: String,
-    onCheckedChange: (Boolean) -> Unit,
-) {
-    InkCard {
-        SwitchSettingHeader(
-            title = title,
-            description = description,
-            checked = checked,
-            enabled = enabled,
-            testTag = testTag,
-            onCheckedChange = onCheckedChange,
-        )
-    }
-}
-
-@Composable
-private fun QuickInsertSettings(
+private fun QuickInsertSectionBody(
     snapshot: RecordEditingSettingsSnapshot,
     enabled: Boolean,
     onSubmit: (RecordEditingSettingsCommand) -> Unit,
 ) {
-    InkCard {
-        SwitchSettingHeader(
-            title = stringResource(R.string.settings_record_quick_insert_title),
-            description = stringResource(R.string.settings_record_quick_insert_description),
-            checked = snapshot.quickInsertTimeEnabled,
+    SwitchSettingHeader(
+        title = stringResource(R.string.settings_record_quick_insert_title),
+        description = stringResource(R.string.settings_record_quick_insert_description),
+        checked = snapshot.quickInsertTimeEnabled,
+        enabled = enabled,
+        testTag = "settings_record_quick_insert",
+        onCheckedChange = {
+            onSubmit(RecordEditingSettingsCommand.SetQuickInsertTimeEnabled(it))
+        },
+    )
+    Text(
+        text = stringResource(R.string.settings_record_format_title),
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = InkSpacing.X10, bottom = InkSpacing.X4),
+    )
+    Column(
+        modifier = Modifier.fillMaxWidth().selectableGroup(),
+        verticalArrangement = Arrangement.spacedBy(InkSpacing.X8),
+    ) {
+        TimeFormatOption(
+            label = stringResource(R.string.settings_record_format_full),
+            selected = snapshot.quickInsertTimeFormat == QuickInsertTimeFormat.FULL_DATETIME,
             enabled = enabled,
-            testTag = "settings_record_quick_insert",
-            onCheckedChange = {
-                onSubmit(RecordEditingSettingsCommand.SetQuickInsertTimeEnabled(it))
+            testTag = "settings_record_format_full",
+            onClick = {
+                onSubmit(
+                    RecordEditingSettingsCommand.SetQuickInsertTimeFormat(
+                        QuickInsertTimeFormat.FULL_DATETIME,
+                    ),
+                )
             },
         )
-        Text(
-            text = stringResource(R.string.settings_record_format_title),
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(top = InkSpacing.X12),
+        TimeFormatOption(
+            label = stringResource(R.string.settings_record_format_time),
+            selected = snapshot.quickInsertTimeFormat == QuickInsertTimeFormat.TIME_ONLY,
+            enabled = enabled,
+            testTag = "settings_record_format_time",
+            onClick = {
+                onSubmit(
+                    RecordEditingSettingsCommand.SetQuickInsertTimeFormat(
+                        QuickInsertTimeFormat.TIME_ONLY,
+                    ),
+                )
+            },
         )
-        Column(modifier = Modifier.selectableGroup()) {
-            TimeFormatOption(
-                label = stringResource(R.string.settings_record_format_full),
-                selected = snapshot.quickInsertTimeFormat == QuickInsertTimeFormat.FULL_DATETIME,
-                enabled = enabled,
-                testTag = "settings_record_format_full",
-                onClick = {
-                    onSubmit(
-                        RecordEditingSettingsCommand.SetQuickInsertTimeFormat(
-                            QuickInsertTimeFormat.FULL_DATETIME,
-                        ),
-                    )
-                },
-            )
-            TimeFormatOption(
-                label = stringResource(R.string.settings_record_format_time),
-                selected = snapshot.quickInsertTimeFormat == QuickInsertTimeFormat.TIME_ONLY,
-                enabled = enabled,
-                testTag = "settings_record_format_time",
-                onClick = {
-                    onSubmit(
-                        RecordEditingSettingsCommand.SetQuickInsertTimeFormat(
-                            QuickInsertTimeFormat.TIME_ONLY,
-                        ),
-                    )
-                },
-            )
-        }
     }
 }
 
@@ -410,6 +454,7 @@ private fun TimeFormatOption(
         selected = selected,
         enabled = enabled,
         testTag = testTag,
+        fillWidth = true,
         onClick = onClick,
     )
 }

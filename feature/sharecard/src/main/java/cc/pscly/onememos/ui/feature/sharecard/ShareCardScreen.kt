@@ -34,8 +34,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -55,6 +53,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cc.pscly.onememos.ui.component.InkCard
 import cc.pscly.onememos.ui.component.InkError
 import cc.pscly.onememos.ui.component.InkLoading
+import cc.pscly.onememos.ui.component.InkSegmentedTabs
 import cc.pscly.onememos.ui.component.TagChip
 import cc.pscly.onememos.ui.theme.InkShape
 import cc.pscly.onememos.ui.theme.InkSpacing
@@ -181,7 +180,7 @@ internal fun ShareCardScreenContent(
     Scaffold(
         topBar = {
             PaperInkTopAppBar(
-                title = { Text("墨迹卡片") },
+                title = { Text("墨迹卡片", style = MaterialTheme.typography.titleLarge) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
@@ -262,11 +261,11 @@ internal fun ShareCardScreenContent(
                 )
             }
 
-            TabRow(selectedTabIndex = selectedTabIndex) {
-                Tab(selected = selectedTabIndex == 0, onClick = { onTabSelected(0) }, text = { Text("模板") })
-                Tab(selected = selectedTabIndex == 1, onClick = { onTabSelected(1) }, text = { Text("样式") })
-                Tab(selected = selectedTabIndex == 2, onClick = { onTabSelected(2) }, text = { Text("更多") })
-            }
+            InkSegmentedTabs(
+                tabs = listOf("模板", "样式", "更多"),
+                selectedIndex = selectedTabIndex,
+                onSelect = onTabSelected,
+            )
 
             when (selectedTabIndex) {
                 0 -> ThemesPanel(state = uiState, onSelect = onThemeSelected)

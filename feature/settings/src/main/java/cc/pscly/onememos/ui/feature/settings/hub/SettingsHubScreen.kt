@@ -3,6 +3,7 @@
 package cc.pscly.onememos.ui.feature.settings.hub
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -20,6 +21,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Menu
@@ -288,19 +292,28 @@ fun SettingsHubContent(
                     }
 
                     QuickGroupLabel("风格预设")
-                    FlowRow(
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(InkSpacing.X8),
-                        verticalArrangement = Arrangement.spacedBy(InkSpacing.X4),
+                        verticalArrangement = Arrangement.spacedBy(InkSpacing.X8),
                     ) {
-                        HubPresetOption.entries.forEach { option ->
-                            HubChoicePill(
-                                label = stringResource(option.titleRes),
-                                selected = quickControls.themeDescriptor == option.descriptor,
-                                enabled = quickControls.appearanceControlsEnabled,
-                                testTag = "settings_hub_quick_preset_${option.name.lowercase()}",
-                                onClick = { quickControls.onSelectThemeDescriptor(option.descriptor) },
-                            )
+                        HubPresetOption.entries.chunked(2).forEach { rowPresets ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(InkSpacing.X8),
+                            ) {
+                                rowPresets.forEach { option ->
+                                    HubChoicePill(
+                                        label = stringResource(option.titleRes),
+                                        selected = quickControls.themeDescriptor == option.descriptor,
+                                        enabled = quickControls.appearanceControlsEnabled,
+                                        testTag = "settings_hub_quick_preset_${option.name.lowercase()}",
+                                        swatchColor = option.swatchColor,
+                                        fillWidth = true,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { quickControls.onSelectThemeDescriptor(option.descriptor) },
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -642,6 +655,9 @@ private fun HubChoicePill(
     selected: Boolean,
     enabled: Boolean,
     testTag: String,
+    modifier: Modifier = Modifier,
+    swatchColor: Color? = null,
+    fillWidth: Boolean = false,
     onClick: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -668,7 +684,7 @@ private fun HubChoicePill(
 
     Box(
         modifier =
-            Modifier
+            modifier
                 .minimumInteractiveComponentSize()
                 .defaultMinSize(minWidth = InkSpacing.TouchTargetMin, minHeight = InkSpacing.TouchTargetMin)
                 .clickable(
@@ -687,18 +703,42 @@ private fun HubChoicePill(
         contentAlignment = Alignment.Center,
     ) {
         Surface(
+            modifier = if (fillWidth) Modifier.fillMaxWidth() else Modifier,
             shape = InkShape.Chip,
             color = bgColor,
             contentColor = fgColor,
             border = BorderStroke(InkBorder.Hairline, borderColor),
         ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                modifier = Modifier.padding(horizontal = InkSpacing.ChipPaddingH, vertical = InkSpacing.ChipPaddingV),
-                maxLines = 1,
-            )
+            Row(
+                modifier =
+                    Modifier
+                        .then(if (fillWidth) Modifier.fillMaxWidth() else Modifier)
+                        .padding(horizontal = InkSpacing.ChipPaddingH, vertical = InkSpacing.ChipPaddingV),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement =
+                    if (swatchColor != null) {
+                        Arrangement.spacedBy(InkSpacing.X8, Alignment.Start)
+                    } else {
+                        Arrangement.Center
+                    },
+            ) {
+                if (swatchColor != null) {
+                    Box(
+                        modifier =
+                            Modifier
+                                .size(InkSpacing.X10)
+                                .clip(CircleShape)
+                                .background(if (enabled) swatchColor else disabledColors.content),
+                    )
+                }
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }
@@ -762,11 +802,15 @@ private enum class HubModeOption(val mode: ThemeMode, val labelRes: Int) {
     DARK(ThemeMode.DARK, R.string.settings_appearance_mode_dark),
 }
 
-private enum class HubPresetOption(val descriptor: ThemeDescriptor, val titleRes: Int) {
-    WENMO_ZHUSHA(ThemeDescriptor.WENMO_ZHUSHA, R.string.settings_appearance_preset_wenmo_zhusha),
-    QINGJIAN_YUEBAI(ThemeDescriptor.QINGJIAN_YUEBAI, R.string.settings_appearance_preset_qingjian_yuebai),
-    YEHANG_DAILAN(ThemeDescriptor.YEHANG_DAILAN, R.string.settings_appearance_preset_yehang_dailan),
-    SAIBO_FLUOR(ThemeDescriptor.SAIBO_FLUOR, R.string.settings_appearance_preset_saibo_fluor),
+private enum class HubPresetOption(
+    val descriptor: ThemeDescriptor,
+    val titleRes: Int,
+    val swatchColor: Color,
+) {
+    WENMO_ZHUSHA(ThemeDescriptor.WENMO_ZHUSHA, R.string.settings_appearance_preset_wenmo_zhusha, Color(0xFFC84B31)),
+    QINGJIAN_YUEBAI(ThemeDescriptor.QINGJIAN_YUEBAI, R.string.settings_appearance_preset_qingjian_yuebai, Color(0xFF4A6B7C)),
+    YEHANG_DAILAN(ThemeDescriptor.YEHANG_DAILAN, R.string.settings_appearance_preset_yehang_dailan, Color(0xFF3E619B)),
+    SAIBO_FLUOR(ThemeDescriptor.SAIBO_FLUOR, R.string.settings_appearance_preset_saibo_fluor, Color(0xFF00A896)),
 }
 
 @Composable
