@@ -46,13 +46,13 @@ fun TagChip(
     val bg: Color
     val fg: Color
     if (colorful) {
-        // 彩色模式：HSV 哈希粉彩，未选中更浅、选中略饱和；底色亮度恒高，文字恒用深墨。
+        // 彩色模式：HSV 哈希低饱和浅墨粉彩，未选中轻盈安静、选中略饱和；底色亮度恒高，文字恒用深墨。
         val hash = abs(tag.hashCode()) % 360
         bg =
             if (selected) {
-                Color.hsv(hash.toFloat(), 0.26f, 0.92f)
+                Color.hsv(hash.toFloat(), 0.24f, 0.93f)
             } else {
-                Color.hsv(hash.toFloat(), 0.16f, 0.86f)
+                Color.hsv(hash.toFloat(), 0.13f, 0.91f)
             }
         fg = InkTone.TagTextOnLight
     } else {
@@ -72,9 +72,11 @@ fun TagChip(
             }
     }
     val borderColor =
-        MaterialTheme.colorScheme.outline.copy(
-            alpha = if (selected) InkBorder.OutlineSelected else InkBorder.TagIdle,
-        )
+        if (selected) {
+            MaterialTheme.colorScheme.primary.copy(alpha = InkBorder.OutlineSelected)
+        } else {
+            MaterialTheme.colorScheme.outline.copy(alpha = InkBorder.TagOutlineQuiet)
+        }
     val interactionSource = remember { MutableInteractionSource() }
     val focused by interactionSource.collectIsFocusedAsState()
     val displayLabel = "#$label"
@@ -150,7 +152,7 @@ fun TagChip(
                         ),
                     ),
                 text = displayLabel,
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.labelMedium,
                 maxLines = 1,
             )
         }

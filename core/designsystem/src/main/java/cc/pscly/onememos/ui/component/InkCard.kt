@@ -47,9 +47,9 @@ fun InkCard(
     val interactionSource = remember { MutableInteractionSource() }
     val focused by interactionSource.collectIsFocusedAsState()
     val clickable = onClick != null || onLongClick != null
-    // 清简质感：仅发丝细描边（更弱一级），聚焦只换描边色、不再叠第二层边框
+    // 卡片边框克制化：用淡墨发丝线定界，避免生硬线框感；清简质感再降一档。
     val idleOutlineAlpha =
-        if (texture == ThemeTexture.MINIMAL) InkBorder.OutlineSoft else InkBorder.OutlineStrong
+        if (texture == ThemeTexture.MINIMAL) InkBorder.CardOutlineMinimal else InkBorder.CardOutlineScroll
     val borderColor =
         when {
             focused && clickable -> MaterialTheme.colorScheme.primary

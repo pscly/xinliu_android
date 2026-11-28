@@ -35,6 +35,7 @@ import cc.pscly.onememos.ui.theme.InkBorder
 import cc.pscly.onememos.ui.theme.InkShape
 import cc.pscly.onememos.ui.theme.InkSpacing
 import cc.pscly.onememos.ui.theme.InkTone
+import cc.pscly.onememos.ui.theme.LocalReadingConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.withContext
@@ -80,10 +81,13 @@ fun MarkdownPreview(
     maxBlocks: Int = 4,
     maxLines: Int = 6,
 ) {
+    val readingConfig = LocalReadingConfig.current
+    val bodyStyle = readingConfig.applyTo(MaterialTheme.typography.bodyLarge)
+
     if (markdown.isBlank()) {
         Text(
             text = placeholder,
-            style = MaterialTheme.typography.bodyLarge,
+            style = bodyStyle,
             color = MaterialTheme.colorScheme.outline,
             modifier = modifier,
         )
@@ -113,7 +117,7 @@ fun MarkdownPreview(
     if (blocks == null) {
         Text(
             text = fallbackText,
-            style = MaterialTheme.typography.bodyLarge,
+            style = bodyStyle,
             maxLines = maxLines,
             overflow = TextOverflow.Ellipsis,
             modifier = modifier,
@@ -123,21 +127,21 @@ fun MarkdownPreview(
 
     Column(
         modifier = modifier.clipToBounds(),
-        verticalArrangement = Arrangement.spacedBy(InkSpacing.MarkdownPreviewGap),
+        verticalArrangement = Arrangement.spacedBy(InkSpacing.X8),
     ) {
         blocks.forEach { block ->
             when (block) {
                 is MarkdownBlock.Heading -> {
                     val style =
                         when (block.level) {
-                            1 -> MaterialTheme.typography.titleLarge
-                            2 -> MaterialTheme.typography.titleMedium
-                            else -> MaterialTheme.typography.titleSmall
+                            1 -> MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+                            2 -> MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
+                            else -> bodyStyle.copy(fontWeight = FontWeight.SemiBold)
                         }
                     Text(
                         text = block.text,
                         style = style,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
@@ -145,7 +149,7 @@ fun MarkdownPreview(
                 is MarkdownBlock.Paragraph -> {
                     Text(
                         text = block.text,
-                        style = MaterialTheme.typography.bodyLarge,
+                        style = bodyStyle,
                         maxLines = maxLines,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -163,7 +167,7 @@ fun MarkdownPreview(
                         Spacer(modifier = Modifier.width(InkSpacing.QuoteGap))
                         Text(
                             text = block.text,
-                            style = MaterialTheme.typography.bodyLarge.copy(
+                            style = bodyStyle.copy(
                                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = InkBorder.QuoteText),
                             ),
                             maxLines = maxLines,

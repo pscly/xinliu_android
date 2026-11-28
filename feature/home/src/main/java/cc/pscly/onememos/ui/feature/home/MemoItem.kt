@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -19,8 +20,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.BrokenImage
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
@@ -57,6 +60,7 @@ import cc.pscly.onememos.ui.theme.InkSpacing
 import cc.pscly.onememos.ui.theme.LocalReadingConfig
 import cc.pscly.onememos.ui.util.AutoTagLineHider
 import cc.pscly.onememos.ui.util.DateTimeFormatter
+import cc.pscly.onememos.ui.util.LeadingTimeStamp
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 
@@ -109,7 +113,7 @@ internal fun MemoItem(
                 selected = selected,
             )
         }
-    val timeLabel = DateTimeFormatter.formatYmdHm(memo.createdAt)
+    val timeLabel = DateTimeFormatter.formatHm(memo.createdAt)
     val statusText =
         MemoItemTalkBack.statusLabel(memo.serverState, memo.syncStatus)
 
@@ -122,6 +126,13 @@ internal fun MemoItem(
         onClick = onOpenMemo,
         onLongClick = onLongShare,
         contentDescription = cardContentDescription,
+        contentPadding =
+            PaddingValues(
+                start = InkSpacing.CardPaddingH,
+                end = InkSpacing.CardPaddingH,
+                top = InkSpacing.CardPaddingV,
+                bottom = InkSpacing.X4,
+            ),
     ) {
         val tags =
             remember(memo.tags, memo.uuid, memo.updatedAt) {
@@ -129,62 +140,6 @@ internal fun MemoItem(
             }
         val visibleTags = remember(tags) { tags.take(5) }
         val moreTags = (tags.size - visibleTags.size).coerceAtLeast(0)
-
-        // 顶部元信息行：时间戳退居左上（次级、安静），右上为更多操作/选择指示。
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = timeLabel,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (isTodoLinked) {
-                Spacer(modifier = Modifier.width(InkSpacing.X4))
-                Icon(
-                    imageVector = Icons.Outlined.TaskAlt,
-                    contentDescription = "已加入待办",
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(InkSpacing.X16),
-                )
-            }
-            if (isFavorited) {
-                Spacer(modifier = Modifier.width(InkSpacing.X4))
-                Icon(
-                    imageVector = Icons.Filled.Star,
-                    contentDescription = "已收藏",
-                    tint = MaterialTheme.colorScheme.tertiary,
-                    modifier = Modifier.size(InkSpacing.X16),
-                )
-            }
-            Spacer(modifier = Modifier.weight(1f))
-            if (selectionMode) {
-                Icon(
-                    imageVector = if (selected) Icons.Filled.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
-                    contentDescription = null,
-                    tint =
-                        if (selected) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                )
-            } else if (onMoreActions != null) {
-                // 更多操作常显但保持弱化；独立可聚焦，不并入卡片合并语义
-                IconButton(
-                    onClick = onMoreActions,
-                    modifier = Modifier.minimumInteractiveComponentSize(),
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.MoreVert,
-                        contentDescription = "更多操作",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                    )
-                }
-            }
-        }
-        Spacer(modifier = Modifier.height(InkSpacing.X8))
 
         val autoTagKeywords = remember(devKeywordsRaw) { AutoTagLineHider.parseKeywords(devKeywordsRaw) }
 
@@ -215,6 +170,7 @@ internal fun MemoItem(
                         }
                     }
             }
+        val nonImageAttachmentCount = (memo.attachments.size - allImageThumbModels.size).coerceAtLeast(0)
         val contentPlaceholder =
             remember(allImageThumbModels, memo.attachments) {
                 val hasAttachments = memo.attachments.isNotEmpty()
@@ -254,52 +210,51 @@ internal fun MemoItem(
                 p.ifBlank { contentPlaceholder }
             }
 
-        // 文本预览统一整行展示；图片区域独立于文本下方，按图片数量自适应排布。
-        // 正文字号/行高跟随阅读模式（LocalReadingConfig），由外观设置页切换。
+        // 正文第一眼：卡片顶部直接呈现随笔正文，无多余元信息行压在上方。
+        // 正文字号/行高统一跟随阅读模式（LocalReadingConfig），滚动停稳无字号跳变。
         val readingConfig = LocalReadingConfig.current
         if (enableRichPreview) {
             val displayMarkdown =
                 remember(memo.uuid, memo.updatedAt, showAutoTagLineInHome, autoTagKeywords) {
-                    if (showAutoTagLineInHome) memo.content else AutoTagLineHider.hideFast(memo.content, autoTagKeywords)
+                    val afterAutoTag =
+                        if (showAutoTagLineInHome) memo.content else AutoTagLineHider.hideFast(memo.content, autoTagKeywords)
+                    // 列表卡片自带时间锚点：若正文以自动时间戳开头且后续有正文，预览时隐去重复时间戳行（不改原文）。
+                    val bodyStart = LeadingTimeStamp.bodyStart(afterAutoTag)
+                    if (bodyStart > 0 && afterAutoTag.substring(bodyStart).isNotBlank()) {
+                        afterAutoTag.substring(bodyStart)
+                    } else {
+                        afterAutoTag
+                    }
                 }
             MarkdownPreview(
                 markdown = displayMarkdown,
                 placeholder = contentPlaceholder,
-                maxBlocks = 4,
-                maxLines = 6,
+                maxBlocks = 5,
+                maxLines = 8,
                 modifier = Modifier.fillMaxWidth(),
             )
         } else {
             Text(
                 text = plainPreview,
-                style = readingConfig.applyTo(MaterialTheme.typography.bodyMedium),
-                maxLines = 6,
+                style = readingConfig.applyTo(MaterialTheme.typography.bodyLarge),
+                maxLines = 8,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.fillMaxWidth(),
             )
         }
 
         if (allImageThumbModels.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(InkSpacing.X12))
+            Spacer(modifier = Modifier.height(InkSpacing.CardBodyToMetaGap))
             MemoImageGrid(models = allImageThumbModels)
         }
 
-        if (memo.attachments.isNotEmpty()) {
-            Text(
-                modifier = Modifier.padding(top = InkSpacing.X8),
-                text = "附件：${memo.attachments.size} 个",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-
-        // 标签行退到内容之后：属于次级元信息，不与正文抢视觉焦点。
+        // 标签行紧跟正文/图片，安静退后；保持 48dp 外触控区，收紧横向间隙避免松垮。
         if (visibleTags.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(InkSpacing.X12))
+            Spacer(modifier = Modifier.height(InkSpacing.X4))
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(InkSpacing.X10),
-                verticalArrangement = Arrangement.spacedBy(InkSpacing.X10),
+                horizontalArrangement = Arrangement.spacedBy(InkSpacing.TagChipGapH),
+                verticalArrangement = Arrangement.spacedBy(InkSpacing.X2),
             ) {
                 visibleTags.forEach { t ->
                     TagChip(tag = t, onClick = if (selectionMode) null else ({ onToggleTag(t) }))
@@ -310,33 +265,116 @@ internal fun MemoItem(
             }
         }
 
-        // 底部状态行：仅承载同步状态，弱化字号与颜色，退到卡片最底层。
+        // 底部统一元信息行：左侧时间 + 关系微标 + 必要同步状态，右侧弱化更多操作/多选指示。
+        val showSyncStatus = memo.syncStatus != SyncStatus.SYNCED || memo.serverState.name == "ARCHIVED"
+        val metaMutedColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = InkBorder.MetaMuted)
         Row(
-            modifier = Modifier.padding(top = InkSpacing.X8),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(top = if (visibleTags.isEmpty()) InkSpacing.X4 else InkSpacing.X2),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = statusText,
-                style = MaterialTheme.typography.bodySmall,
-                color =
-                    when (memo.syncStatus) {
-                        SyncStatus.LOCAL_ONLY -> MaterialTheme.colorScheme.onSurfaceVariant
-                        SyncStatus.DIRTY -> MaterialTheme.colorScheme.secondary
-                        SyncStatus.SYNCING -> MaterialTheme.colorScheme.secondary
-                        SyncStatus.SYNCED -> MaterialTheme.colorScheme.onSurfaceVariant
-                        SyncStatus.FAILED -> MaterialTheme.colorScheme.error
-                    },
+                text = timeLabel,
+                style = MaterialTheme.typography.labelSmall,
+                color = metaMutedColor,
+                maxLines = 1,
             )
-            if (memo.syncStatus == SyncStatus.FAILED && !memo.lastSyncError.isNullOrBlank()) {
+            if (memo.pinned) {
+                Spacer(modifier = Modifier.width(InkSpacing.X6))
+                Icon(
+                    imageVector = Icons.Filled.PushPin,
+                    contentDescription = "已置顶",
+                    tint = MaterialTheme.colorScheme.primary.copy(alpha = InkBorder.MetaMuted),
+                    modifier = Modifier.size(InkSpacing.X14),
+                )
+            }
+            if (isTodoLinked) {
+                Spacer(modifier = Modifier.width(InkSpacing.X6))
+                Icon(
+                    imageVector = Icons.Outlined.TaskAlt,
+                    contentDescription = "已加入待办",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(InkSpacing.X14),
+                )
+            }
+            if (isFavorited) {
+                Spacer(modifier = Modifier.width(InkSpacing.X6))
+                Icon(
+                    imageVector = Icons.Filled.Star,
+                    contentDescription = "已收藏",
+                    tint = MaterialTheme.colorScheme.tertiary,
+                    modifier = Modifier.size(InkSpacing.X14),
+                )
+            }
+            if (nonImageAttachmentCount > 0) {
+                Spacer(modifier = Modifier.width(InkSpacing.X6))
+                Icon(
+                    imageVector = Icons.Filled.AttachFile,
+                    contentDescription = "附件",
+                    tint = metaMutedColor,
+                    modifier = Modifier.size(InkSpacing.X14),
+                )
+                Text(
+                    text = "$nonImageAttachmentCount",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = metaMutedColor,
+                    maxLines = 1,
+                )
+            }
+            if (showSyncStatus) {
                 Spacer(modifier = Modifier.width(InkSpacing.X8))
                 Text(
-                    text = "原因：${memo.lastSyncError}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    text = statusText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color =
+                        when (memo.syncStatus) {
+                            SyncStatus.LOCAL_ONLY -> metaMutedColor
+                            SyncStatus.DIRTY -> MaterialTheme.colorScheme.secondary
+                            SyncStatus.SYNCING -> MaterialTheme.colorScheme.secondary
+                            SyncStatus.SYNCED -> metaMutedColor
+                            SyncStatus.FAILED -> MaterialTheme.colorScheme.error
+                        },
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
                 )
+                if (memo.syncStatus == SyncStatus.FAILED && !memo.lastSyncError.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.width(InkSpacing.X6))
+                    Text(
+                        text = memo.lastSyncError.orEmpty(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error.copy(alpha = InkBorder.MetaMuted),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.weight(1f))
+            if (selectionMode) {
+                Icon(
+                    imageVector = if (selected) Icons.Filled.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                    contentDescription = null,
+                    tint =
+                        if (selected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            metaMutedColor
+                        },
+                )
+            } else if (onMoreActions != null) {
+                // 更多操作常显但安静退后至右下角；独立可聚焦，不并入卡片合并语义
+                IconButton(
+                    onClick = onMoreActions,
+                    modifier = Modifier.minimumInteractiveComponentSize(),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.MoreVert,
+                        contentDescription = "更多操作",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.48f),
+                        modifier = Modifier.size(InkSpacing.X18),
+                    )
+                }
             }
         }
     }

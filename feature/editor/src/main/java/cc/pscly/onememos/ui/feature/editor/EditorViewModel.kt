@@ -454,6 +454,22 @@ class EditorViewModel @Inject constructor(
         onContentChange(next)
     }
 
+    /** 在光标处快速插入 `#` 触发标签联想，方便单手落笔。 */
+    fun insertTagTrigger() {
+        val state = _uiState.value
+        if (!state.canEdit || state.isSaving) return
+
+        val value = state.content
+        val text = value.text
+        val start = minOf(value.selection.start, value.selection.end).coerceIn(0, text.length)
+        val end = maxOf(value.selection.start, value.selection.end).coerceIn(0, text.length)
+        val prev = text.getOrNull(start - 1)
+        val prefix = if (prev != null && !prev.isWhitespace() && prev != '#') " #" else "#"
+        val nextText = text.replaceRange(start, end, prefix)
+        val nextCursor = start + prefix.length
+        onContentChange(TextFieldValue(text = nextText, selection = TextRange(nextCursor)))
+    }
+
     private fun insertLineAtSelection(
         value: TextFieldValue,
         line: String,

@@ -19,12 +19,19 @@ object InkBorder {
     val SpinnerStroke = Stamp // 按钮加载态 CPI 描边（复用 Stamp 值，不重复字面量）
 
     // ---------- 描边透明度（作用于 colorScheme.outline） ----------
-    const val OutlineStrong = 0.45f // 卡片与纸面外框
+    const val OutlineStrong = 0.45f // 卡片与纸面外框（历史基线，保留兼容）
     const val OutlineSoft = 0.22f // 纸面横线、分隔线
+    const val CardOutlineScroll = 0.24f // 卷轴质感卡片与纸面克制外框
+    const val CardOutlineMinimal = 0.14f // 清简质感微弱发丝框
+    const val PaperRuleLine = 0.13f // 纸面淡墨横线（退后不抢正文）
     const val OutlineSelected = 0.80f // 选中态描边
     const val OutlineIdle = 0.40f // InkChip 未选中描边
-    const val TagIdle = 0.35f // TagChip 未选中描边
+    const val TagIdle = 0.35f // TagChip 未选中描边（历史基线）
+    const val TagOutlineQuiet = 0.18f // TagChip 安静细描边
     const val TableOutline = 0.35f // 表格描边
+
+    // ---------- 文字强调透明度 ----------
+    const val MetaMuted = 0.68f // 次级元信息（时间、字数、底栏弱图标）
 
     // ---------- 线条 / 块面透明度（作用于 colorScheme.primary 等） ----------
     const val MarginLine = 0.35f // 左侧朱砂竖线

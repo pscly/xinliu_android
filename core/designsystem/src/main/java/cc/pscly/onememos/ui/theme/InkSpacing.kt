@@ -68,10 +68,19 @@ object InkSpacing {
 
     // ---------- 语义别名：卡片 / Chip / 标签 ----------
     val CardPadding = X14
+    val CardPaddingH = X16 // 随笔卡片水平内边距（增加左右呼吸感）
+    val CardPaddingV = X14 // 随笔卡片垂直内边距
+    val CardBodyToMetaGap = X10 // 卡片正文与底部标签/元信息间距
     val ChipPaddingH = X12
     val ChipPaddingV = X8
-    val TagPaddingH = X10
+    val TagPaddingH = X8
     val TagPaddingV = X2
+    val TagChipGapH = X6
+    val TagChipGapV = X4
+    val DateHeaderTopPad = X12
+    val DateHeaderBottomPad = X4
+    val EditorToolbarPadH = X12
+    val EditorToolbarPadV = X8
 
     // ---------- 语义别名：印章控件 ----------
     val SealButtonSize = X56

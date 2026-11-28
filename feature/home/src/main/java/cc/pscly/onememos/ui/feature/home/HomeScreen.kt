@@ -359,6 +359,7 @@ fun HomeScreen(
                     title = {
                         Text(
                             text = if (selectionMode) "已选 ${selectionState.selectedIds.size}" else title,
+                            style = MaterialTheme.typography.titleLarge,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -847,7 +848,10 @@ fun HomeScreen(
                         }
                     } else if (isEmpty) {
                         item(key = "empty", span = StaggeredGridItemSpan.FullLine) {
-                            HomeListEmptyItem(isFiltering = uiState.isFiltering)
+                            HomeListEmptyItem(
+                                isFiltering = uiState.isFiltering,
+                                onCreateMemo = if (mode == HomeScreenMode.ACTIVE) onCreateMemo else null,
+                            )
                         }
                     } else {
                         // 将 pagingItems 按日历日期分组，插入 DateHeader
@@ -921,7 +925,10 @@ fun HomeScreen(
                     }
                 } else if (isEmpty) {
                     item(key = "empty") {
-                        HomeListEmptyItem(isFiltering = uiState.isFiltering)
+                        HomeListEmptyItem(
+                            isFiltering = uiState.isFiltering,
+                            onCreateMemo = if (mode == HomeScreenMode.ACTIVE) onCreateMemo else null,
+                        )
                     }
                 } else {
                     // 将 pagingItems 按日历日期分组，插入 DateHeader
@@ -1007,9 +1014,14 @@ private fun HomeListErrorItem(
 
 /** 空态文案（整行居中）。 */
 @Composable
-private fun HomeListEmptyItem(isFiltering: Boolean) {
+private fun HomeListEmptyItem(
+    isFiltering: Boolean,
+    onCreateMemo: (() -> Unit)? = null,
+) {
     InkEmpty(
-        message = if (isFiltering) "没有匹配的记录" else "还没有任何记录，点右下角“记”开始吧。",
+        message = if (isFiltering) "没有匹配的记录" else "纸面尚空，写下此刻想留住的一句话吧。",
+        actionLabel = if (!isFiltering && onCreateMemo != null) "记一条" else null,
+        onAction = if (!isFiltering) onCreateMemo else null,
     )
 }
 

@@ -91,6 +91,7 @@ import cc.pscly.onememos.domain.tag.TagExtractor
 import cc.pscly.onememos.domain.tag.TagStat
 import cc.pscly.onememos.ui.component.ImageViewerDialog
 import cc.pscly.onememos.ui.component.InkCard
+import cc.pscly.onememos.ui.component.InkEditorToolbar
 import cc.pscly.onememos.ui.component.ScrollPaper
 import cc.pscly.onememos.ui.markdown2.MikepenzMarkdown
 import cc.pscly.onememos.ui.component.SealButton
@@ -370,10 +371,15 @@ fun EditorScreen(
                     val titleText =
                         when {
                             uiState.uuid.isNullOrBlank() -> "新记"
-                            uiState.syncStatus == SyncStatus.SYNCED && uiState.canEdit -> "编辑"
+                            uiState.canEdit -> "编辑"
                             else -> "查看"
                         }
-                    Text(text = titleText)
+                    Text(
+                        text = titleText,
+                        style = MaterialTheme.typography.titleLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
@@ -431,15 +437,26 @@ fun EditorScreen(
                 .fillMaxSize()
                 .memoSharedBounds(memoUuid)
                 .padding(padding)
-                .padding(horizontal = InkSpacing.X16, vertical = InkSpacing.X12)
                 // minSdk=33（Android 13）：直接用 Compose 的 IME insets 修正布局。
                 // 相比手动读取 insets 再算 padding，这种写法更“布局层”，避免 IME 动画期间频繁触发重组带来的卡顿。
                 .imePadding(),
         ) {
-            androidx.compose.foundation.layout.Column(
+            Column(
                 modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(InkSpacing.X10),
             ) {
+                Column(
+                    modifier =
+                        Modifier
+                            .weight(1f, fill = true)
+                            .fillMaxWidth()
+                            .padding(
+                                start = InkSpacing.X16,
+                                end = InkSpacing.X16,
+                                top = InkSpacing.X8,
+                                bottom = InkSpacing.X8,
+                            ),
+                    verticalArrangement = Arrangement.spacedBy(InkSpacing.X8),
+                ) {
                 if (!uiState.loadError.isNullOrBlank()) {
                     Text(
                         text = uiState.loadError.orEmpty(),
@@ -457,31 +474,25 @@ fun EditorScreen(
                     )
                 }
 
-                if (isReadonlyViewing) {
-                    val hint =
-                        if (isArchived) {
-                            "已归档记录默认只读；点右上角“恢复”可回到随笔。"
-                        } else {
-                            "已同步记录默认只读；点右上角“编辑”可修改，点“归档”可归档。"
-                        }
+                if (isReadonlyViewing && isArchived) {
                     Text(
-                        text = hint,
-                        color = MaterialTheme.colorScheme.outline,
-                        style = MaterialTheme.typography.bodyMedium,
+                        text = "已归档 · 点右上角可恢复到随笔",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = InkBorder.MetaMuted),
+                        style = MaterialTheme.typography.labelMedium,
                     )
                 } else if (uiState.canEdit && !uiState.attachmentsEditable) {
                     Text(
-                        text = "编辑已同步记录：目前仅支持修改文字，附件暂不支持编辑；保存后会自动同步。",
-                        color = MaterialTheme.colorScheme.outline,
-                        style = MaterialTheme.typography.bodyMedium,
+                        text = "已同步记录仅支持修改正文，保存后自动同步",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = InkBorder.MetaMuted),
+                        style = MaterialTheme.typography.labelMedium,
                     )
                 }
 
                 if (!uiState.canEdit && memoTags.isNotEmpty()) {
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(InkSpacing.X10),
-                        verticalArrangement = Arrangement.spacedBy(InkSpacing.X10),
+                        horizontalArrangement = Arrangement.spacedBy(InkSpacing.TagChipGapH),
+                        verticalArrangement = Arrangement.spacedBy(InkSpacing.X2),
                     ) {
                         memoTags.forEach { tag ->
                             TagChip(
@@ -684,97 +695,128 @@ fun EditorScreen(
                     }
                 }
 
-                // 底部工具栏：左侧“添加图片/附件信息”，右侧“录”（与主页右下角“记”呼应）。
-                Box(
-                    // 结构常量：工具栏最小高度，组件几何，非间距尺度
-                    modifier = Modifier.fillMaxWidth().heightIn(min = InkSpacing.X56),
-                ) {
-                    // 结构常量：编辑态为印章预留尾部空间；0dp 禁止令牌化
-                    val rowEndPadding = if (uiState.canEdit) InkSpacing.EditorRowEndPadding else 0.dp
-                    Row(
-                        modifier =
-                            Modifier
-                                .align(Alignment.CenterStart)
-                                .fillMaxWidth()
-                                .padding(end = rowEndPadding),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (uiState.canEdit && uiState.quickInsertTimeEnabled) {
+                }
+
+                // 底部纸墨工具带：编辑态贴合键盘上缘便于单手操作；只读态安静展示时间信息。
+                val bodyCharCount =
+                    remember(uiState.content.text) {
+                        val raw = uiState.content.text
+                        val start = LeadingTimeStamp.bodyStart(raw)
+                        raw.substring(start).trim().length
+                    }
+
+                if (uiState.canEdit) {
+                    InkEditorToolbar(
+                        leadingActions = {
                             IconButton(
-                                modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = "插入时间" },
-                                enabled = uiState.canEdit && !uiState.isSaving,
+                                modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = "插入标签" },
+                                enabled = !uiState.isSaving,
                                 onClick = {
                                     haptics.tick()
-                                    viewModel.insertCurrentTimeStamp()
+                                    viewModel.insertTagTrigger()
                                 },
                             ) {
                                 Text(
-                                    text = "时",
+                                    text = "#",
                                     style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                        }
 
-                        IconButton(
-                            enabled = uiState.canEdit && uiState.attachmentsEditable,
-                            onClick = { pickImagesLauncher.launch(arrayOf("image/*")) },
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.AddPhotoAlternate,
-                                contentDescription = "添加图片",
-                            )
-                        }
-
-                        Text(
-                            text = if (uiState.attachments.isEmpty()) "未添加图片" else "附件：${uiState.attachments.size} 个",
-                            color = MaterialTheme.colorScheme.outline,
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-
-                        if (uiState.canEdit && uiState.attachmentsEditable && uiState.attachments.size >= 2) {
-                            TextButton(onClick = { reorderMode = !reorderMode }) {
-                                Text(text = if (reorderMode) "完成排序" else "排序")
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.weight(1f))
-
-                        // 编辑态底部工具栏尽量克制，避免与“录”抢空间；只读态仍显示时间信息。
-                        if (!uiState.canEdit) {
-                            val createdAt = uiState.createdAt
-                            val updatedAt = uiState.updatedAt
-                            if (createdAt != null && updatedAt != null) {
-                                Column(horizontalAlignment = Alignment.End) {
+                            if (uiState.quickInsertTimeEnabled) {
+                                IconButton(
+                                    modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = "插入时间" },
+                                    enabled = !uiState.isSaving,
+                                    onClick = {
+                                        haptics.tick()
+                                        viewModel.insertCurrentTimeStamp()
+                                    },
+                                ) {
                                     Text(
-                                        text = "记录：${DateTimeFormatter.formatYmdHm(createdAt)}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.outline,
-                                        maxLines = 1,
-                                    )
-                                    Text(
-                                        text = "修改：${DateTimeFormatter.formatYmdHm(updatedAt)}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.outline,
-                                        maxLines = 1,
+                                        text = "时",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
                             }
-                        }
-                    }
 
-                    if (uiState.canEdit) {
-                        SealButton(
-                            text = "录",
-                            modifier = Modifier.align(Alignment.CenterEnd),
-                            // 结构常量：SealButton 固定尺寸，与主页“记”对齐的组件几何，非间距尺度
-                            size = InkSpacing.X56,
-                            enabled = uiState.canEdit && !uiState.isSaving,
-                            onClick = viewModel::save,
+                            IconButton(
+                                enabled = uiState.attachmentsEditable && !uiState.isSaving,
+                                onClick = { pickImagesLauncher.launch(arrayOf("image/*")) },
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.AddPhotoAlternate,
+                                    contentDescription = "添加图片",
+                                    tint =
+                                        if (uiState.attachmentsEditable) {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        } else {
+                                            MaterialTheme.colorScheme.outline.copy(alpha = InkBorder.OutlineStrong)
+                                        },
+                                )
+                            }
+
+                            if (uiState.attachments.isNotEmpty()) {
+                                Text(
+                                    text = "${uiState.attachments.size} 附件",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = InkBorder.MetaMuted),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                )
+                            }
+
+                            if (uiState.attachmentsEditable && uiState.attachments.size >= 2) {
+                                TextButton(onClick = { reorderMode = !reorderMode }) {
+                                    Text(text = if (reorderMode) "完成" else "排序")
+                                }
+                            }
+
+                            if (bodyCharCount > 0) {
+                                Text(
+                                    text = "$bodyCharCount 字",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = InkBorder.MetaMuted),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(start = InkSpacing.X4),
+                                )
+                            }
+                        },
+                        trailingAction = {
+                            SealButton(
+                                text = "录",
+                                size = InkSpacing.SealIconSize,
+                                enabled = !uiState.isSaving,
+                                onClick = viewModel::save,
+                            )
+                        },
+                    )
+                } else {
+                    val createdAt = uiState.createdAt
+                    val updatedAt = uiState.updatedAt
+                    if (createdAt != null) {
+                        InkEditorToolbar(
+                            leadingActions = {
+                                val metaColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = InkBorder.MetaMuted)
+                                Text(
+                                    text = "记于 ${DateTimeFormatter.formatYmdHm(createdAt)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = metaColor,
+                                    maxLines = 1,
+                                )
+                                if (updatedAt != null && updatedAt != createdAt) {
+                                    Text(
+                                        text = "· 改于 ${DateTimeFormatter.formatYmdHm(updatedAt)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = metaColor,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(start = InkSpacing.X6),
+                                    )
+                                }
+                            },
                         )
                     }
                 }
-
-                Spacer(modifier = Modifier.height(InkSpacing.X6))
             }
 
             SealStampOverlay(

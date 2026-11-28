@@ -73,10 +73,14 @@ fun ScrollPaper(
     val density = LocalDensity.current
 
     val lineHeightPx = remember(density, lineHeight) { with(density) { lineHeight.toPx() } }
+    val topPaddingPx = remember(density, contentPadding) { with(density) { contentPadding.calculateTopPadding().toPx() } }
     val marginLineX = remember(density) { with(density) { InkSpacing.MarginLineX.toPx() } }
 
-    val borderColor = MaterialTheme.colorScheme.outline.copy(alpha = InkBorder.OutlineStrong)
-    val lineColor = MaterialTheme.colorScheme.outline.copy(alpha = InkBorder.OutlineSoft)
+    val borderColor =
+        MaterialTheme.colorScheme.outline.copy(
+            alpha = if (texture == ThemeTexture.MINIMAL) InkBorder.CardOutlineMinimal else InkBorder.CardOutlineScroll,
+        )
+    val lineColor = MaterialTheme.colorScheme.outline.copy(alpha = InkBorder.PaperRuleLine)
     val marginColor = MaterialTheme.colorScheme.primary.copy(alpha = InkBorder.MarginLine)
 
     // 清简质感：无横线、无朱砂竖线，跳过重绘缓存以省去每帧绘制
@@ -84,11 +88,11 @@ fun ScrollPaper(
         if (texture == ThemeTexture.SCROLL) {
             Modifier.drawWithCache {
                 // 性能优化：
-                // - 旧实现每一帧都用 while 循环画横线；在输入/IME 动画期间会反复触发 draw，容易出现“卡卡的”感受。
-                // - 这里把横线“路径”缓存起来（尺寸不变时复用），每帧仅做一次 Y 方向平移即可。
+                // - 把横线路径缓存起来（尺寸不变时复用），每帧仅做一次 Y 方向平移；
+                // - 首条横线从 topPaddingPx + lineHeightPx 开始，让每一行文字稳稳落在格线上。
                 val strokeWidth = InkBorder.Hairline.toPx()
                 val linesPath = Path().apply {
-                    var y = lineHeightPx
+                    var y = topPaddingPx + lineHeightPx
                     val endY = size.height + lineHeightPx
                     while (y <= endY) {
                         moveTo(0f, y)
