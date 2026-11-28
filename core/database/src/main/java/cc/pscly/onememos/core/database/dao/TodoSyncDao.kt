@@ -21,6 +21,15 @@ interface TodoSyncDao {
         limit: Int,
     ): List<TodoSyncOutboxEntity>
 
+    @Query("SELECT * FROM todo_sync_outbox WHERE ownerKey = :ownerKey AND resource = :resource AND entityId = :entityId")
+    suspend fun getOutbox(ownerKey: String, resource: String, entityId: String): TodoSyncOutboxEntity?
+
+    @Query(
+        "SELECT entityId FROM todo_sync_outbox WHERE ownerKey = :ownerKey AND resource = :resource " +
+            "AND state = 'PENDING' AND entityId IN (:entityIds)",
+    )
+    suspend fun pendingIds(ownerKey: String, resource: String, entityIds: List<String>): List<String>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertOutbox(entity: TodoSyncOutboxEntity)
 
@@ -43,6 +52,15 @@ interface TodoSyncDao {
         resource: String,
         entityId: String,
     )
+
+    @Query("SELECT EXISTS(SELECT 1 FROM todo_sync_outbox WHERE ownerKey = :ownerKey AND state = 'PENDING')")
+    suspend fun hasPendingOutbox(ownerKey: String): Boolean
+
+    @Query(
+        "UPDATE todo_sync_state SET running = 0, lastSyncAtMs = :lastSyncAtMs, lastError = :lastError " +
+            "WHERE ownerKey = :ownerKey",
+    )
+    suspend fun finishSync(ownerKey: String, lastSyncAtMs: Long, lastError: String?)
 
     @Query("SELECT * FROM todo_sync_state WHERE ownerKey = :ownerKey LIMIT 1")
     suspend fun getSyncState(ownerKey: String): TodoSyncStateEntity?

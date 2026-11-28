@@ -103,10 +103,7 @@ class CollectionsRepositoryImpl @Inject constructor(
                 localOnly = false,
                 refLocalUuid = null,
             )
-        collectionDao.upsert(entity)
-
-        enqueueUpsertIfNeeded(ownerKey = ownerKey, entity = entity, nowMs = nowMs)
-        todoSyncScheduler.requestSync()
+        saveAndEnqueueUpserts(listOf(entity), nowMs)
         return id
     }
 
@@ -143,10 +140,7 @@ class CollectionsRepositoryImpl @Inject constructor(
                 localOnly = false,
                 refLocalUuid = if (serverId == null) memo.uuid else null,
         )
-        collectionDao.upsert(entity)
-
-        val enqueued = enqueueUpsertIfNeeded(ownerKey = ownerKey, entity = entity, nowMs = nowMs)
-        if (enqueued) todoSyncScheduler.requestSync()
+        saveAndEnqueueUpserts(listOf(entity), nowMs)
         return id
     }
 
@@ -174,10 +168,7 @@ class CollectionsRepositoryImpl @Inject constructor(
                 clientUpdatedAtMs = bumpClientUpdatedAtMs(nowMs = nowMs, previousClientUpdatedAtMs = existing.clientUpdatedAtMs),
                 updatedAt = nowIso,
             )
-        collectionDao.upsert(updated)
-
-        val enqueued = enqueueUpsertIfNeeded(ownerKey = ownerKey, entity = updated, nowMs = nowMs)
-        if (enqueued) todoSyncScheduler.requestSync()
+        saveAndEnqueueUpserts(listOf(updated), nowMs)
     }
 
     override suspend fun recolor(
@@ -204,10 +195,7 @@ class CollectionsRepositoryImpl @Inject constructor(
                     )
                 }
         if (updated.isEmpty()) return
-        collectionDao.upsertAll(updated)
-
-        val enqueuedAny = updated.any { enqueueUpsertIfNeeded(ownerKey = ownerKey, entity = it, nowMs = nowMs) }
-        if (enqueuedAny) todoSyncScheduler.requestSync()
+        saveAndEnqueueUpserts(updated, nowMs)
     }
 
     override suspend fun move(
@@ -246,10 +234,7 @@ class CollectionsRepositoryImpl @Inject constructor(
                     )
                 }
         if (updated.isEmpty()) return
-        collectionDao.upsertAll(updated)
-
-        val enqueuedAny = updated.any { enqueueUpsertIfNeeded(ownerKey = ownerKey, entity = it, nowMs = nowMs) }
-        if (enqueuedAny) todoSyncScheduler.requestSync()
+        saveAndEnqueueUpserts(updated, nowMs)
     }
 
     override suspend fun reorder(
@@ -277,10 +262,7 @@ class CollectionsRepositoryImpl @Inject constructor(
                 )
             }
         if (updated.isEmpty()) return
-        collectionDao.upsertAll(updated)
-
-        val enqueuedAny = updated.any { enqueueUpsertIfNeeded(ownerKey = ownerKey, entity = it, nowMs = nowMs) }
-        if (enqueuedAny) todoSyncScheduler.requestSync()
+        saveAndEnqueueUpserts(updated, nowMs)
     }
 
     override suspend fun delete(id: String) {
@@ -441,10 +423,7 @@ class CollectionsRepositoryImpl @Inject constructor(
                     updatedAt = nowIso,
                 )
             }
-        collectionDao.upsertAll(updated)
-
-        val enqueuedAny = updated.any { enqueueUpsertIfNeeded(ownerKey = ownerKey, entity = it, nowMs = nowMs) }
-        if (enqueuedAny) todoSyncScheduler.requestSync()
+        saveAndEnqueueUpserts(updated, nowMs)
     }
 
     private fun normalizeColor(color: String?): String? = color?.trim()?.takeIf { it.isNotBlank() }
@@ -489,15 +468,11 @@ class CollectionsRepositoryImpl @Inject constructor(
         }
     }
 
-    private suspend fun enqueueUpsertIfNeeded(
-        ownerKey: String,
-        entity: CollectionItemEntity,
-        nowMs: Long,
-    ): Boolean {
-        val data = buildUpsertData(entity) ?: return false
-        todoSyncDao.upsertOutbox(
+    private suspend fun saveAndEnqueueUpserts(entities: List<CollectionItemEntity>, nowMs: Long) {
+        val mutations = entities.mapNotNull { entity ->
+            val data = buildUpsertData(entity) ?: return@mapNotNull null
             TodoSyncOutboxEntity(
-                ownerKey = ownerKey,
+                ownerKey = entity.ownerKey,
                 resource = RESOURCE_COLLECTION_ITEM,
                 entityId = entity.id,
                 op = OP_UPSERT,
@@ -506,9 +481,10 @@ class CollectionsRepositoryImpl @Inject constructor(
                 state = STATE_PENDING,
                 lastError = null,
                 createdAtMs = nowMs,
-            ),
-        )
-        return true
+            )
+        }
+        collectionDao.upsertItemsWithOutbox(entities, mutations)
+        if (mutations.isNotEmpty()) todoSyncScheduler.requestSync()
     }
 
     private suspend fun enqueueDelete(

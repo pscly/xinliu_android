@@ -77,15 +77,13 @@ object AppModule {
     @Provides
     @Singleton
     fun provideTodoRepository(
-        todoDao: TodoDao,
-        todoSyncDao: TodoSyncDao,
+        db: OneMemosDatabase,
         settingsRepository: SettingsRepository,
         todoSyncScheduler: TodoSyncScheduler,
         flowBackendCredentialStorage: FlowBackendCredentialStorage,
     ): TodoRepository =
         TodoRepositoryImpl(
-            todoDao = todoDao,
-            todoSyncDao = todoSyncDao,
+            db = db,
             settingsRepository = settingsRepository,
             syncScheduler = todoSyncScheduler,
             flowBackendCredentialStorage = flowBackendCredentialStorage,

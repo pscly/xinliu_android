@@ -4,7 +4,9 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import cc.pscly.onememos.core.database.entity.CollectionItemEntity
+import cc.pscly.onememos.core.database.entity.TodoSyncOutboxEntity
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -81,6 +83,18 @@ interface CollectionDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(entities: List<CollectionItemEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertOutboxRows(mutations: List<TodoSyncOutboxEntity>)
+
+    @Transaction
+    suspend fun upsertItemsWithOutbox(
+        entities: List<CollectionItemEntity>,
+        mutations: List<TodoSyncOutboxEntity>,
+    ) {
+        upsertAll(entities)
+        if (mutations.isNotEmpty()) upsertOutboxRows(mutations)
+    }
 
     @Query(
         "WITH RECURSIVE subtree(id) AS (" +

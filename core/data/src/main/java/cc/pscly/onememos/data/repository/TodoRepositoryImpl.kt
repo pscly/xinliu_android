@@ -2,8 +2,8 @@
 
 package cc.pscly.onememos.data.repository
 
-import cc.pscly.onememos.core.database.dao.TodoDao
-import cc.pscly.onememos.core.database.dao.TodoSyncDao
+import androidx.room.withTransaction
+import cc.pscly.onememos.core.database.OneMemosDatabase
 import cc.pscly.onememos.core.database.entity.TodoItemEntity
 import cc.pscly.onememos.core.database.entity.TodoListEntity
 import cc.pscly.onememos.core.database.entity.TodoOccurrenceEntity
@@ -37,12 +37,13 @@ import java.util.UUID
 import javax.inject.Inject
 
 class TodoRepositoryImpl @Inject constructor(
-    private val todoDao: TodoDao,
-    private val todoSyncDao: TodoSyncDao,
+    private val db: OneMemosDatabase,
     private val settingsRepository: SettingsRepository,
     private val syncScheduler: TodoSyncScheduler,
     private val flowBackendCredentialStorage: FlowBackendCredentialStorage,
 ) : TodoRepository {
+    private val todoDao = db.todoDao()
+    private val todoSyncDao = db.todoSyncDao()
     private val gson = Gson()
 
     private fun currentOwnerKeyOrNull(): String? {
@@ -107,8 +108,10 @@ class TodoRepositoryImpl @Inject constructor(
                 updatedAt = updatedAt,
             )
 
-        todoDao.upsertList(list)
-        enqueueListUpsert(ownerKey = ownerKey, list = list, nowMs = nowMs)
+        db.withTransaction {
+            todoDao.upsertList(list)
+            enqueueListUpsert(ownerKey = ownerKey, list = list, nowMs = nowMs)
+        }
         syncScheduler.requestSync()
         return id
     }
@@ -131,8 +134,10 @@ class TodoRepositoryImpl @Inject constructor(
                 clientUpdatedAtMs = nowMs,
                 updatedAt = updatedAt,
             )
-        todoDao.upsertList(entity)
-        enqueueListUpsert(ownerKey = ownerKey, list = entity, nowMs = nowMs)
+        db.withTransaction {
+            todoDao.upsertList(entity)
+            enqueueListUpsert(ownerKey = ownerKey, list = entity, nowMs = nowMs)
+        }
         syncScheduler.requestSync()
     }
 
@@ -143,14 +148,16 @@ class TodoRepositoryImpl @Inject constructor(
         val nowMs = System.currentTimeMillis()
         val updatedAt = Instant.now().toString()
         val deletedAt = updatedAt
-        todoDao.upsertList(
-            existing.copy(
-                deletedAt = deletedAt,
-                clientUpdatedAtMs = nowMs,
-                updatedAt = updatedAt,
-            ),
-        )
-        enqueueDelete(ownerKey = ownerKey, resource = RESOURCE_TODO_LIST, entityId = listId, nowMs = nowMs)
+        db.withTransaction {
+            todoDao.upsertList(
+                existing.copy(
+                    deletedAt = deletedAt,
+                    clientUpdatedAtMs = nowMs,
+                    updatedAt = updatedAt,
+                ),
+            )
+            enqueueDelete(ownerKey = ownerKey, resource = RESOURCE_TODO_LIST, entityId = listId, nowMs = nowMs)
+        }
         syncScheduler.requestSync()
     }
 
@@ -166,8 +173,10 @@ class TodoRepositoryImpl @Inject constructor(
                 clientUpdatedAtMs = nowMs,
                 updatedAt = updatedAt,
             )
-        todoDao.upsertList(restored)
-        enqueueListUpsert(ownerKey = ownerKey, list = restored, nowMs = nowMs)
+        db.withTransaction {
+            todoDao.upsertList(restored)
+            enqueueListUpsert(ownerKey = ownerKey, list = restored, nowMs = nowMs)
+        }
         syncScheduler.requestSync()
     }
 
@@ -185,8 +194,10 @@ class TodoRepositoryImpl @Inject constructor(
                     clientUpdatedAtMs = nowMs,
                     updatedAt = updatedAt,
                 )
-            todoDao.upsertList(next)
-            enqueueListUpsert(ownerKey = ownerKey, list = next, nowMs = nowMs)
+            db.withTransaction {
+                todoDao.upsertList(next)
+                enqueueListUpsert(ownerKey = ownerKey, list = next, nowMs = nowMs)
+            }
         }
         syncScheduler.requestSync()
     }
@@ -265,8 +276,10 @@ class TodoRepositoryImpl @Inject constructor(
                 updatedAt = updatedAt,
             )
 
-        todoDao.upsertItem(entity)
-        enqueueItemUpsert(ownerKey = ownerKey, item = entity, nowMs = nowMs)
+        db.withTransaction {
+            todoDao.upsertItem(entity)
+            enqueueItemUpsert(ownerKey = ownerKey, item = entity, nowMs = nowMs)
+        }
         syncScheduler.requestSync()
         return id
     }
@@ -309,8 +322,10 @@ class TodoRepositoryImpl @Inject constructor(
                 clientUpdatedAtMs = nowMs,
                 updatedAt = updatedAt,
             )
-        todoDao.upsertItem(next)
-        enqueueItemUpsert(ownerKey = ownerKey, item = next, nowMs = nowMs)
+        db.withTransaction {
+            todoDao.upsertItem(next)
+            enqueueItemUpsert(ownerKey = ownerKey, item = next, nowMs = nowMs)
+        }
         syncScheduler.requestSync()
     }
 
@@ -320,14 +335,16 @@ class TodoRepositoryImpl @Inject constructor(
         val existing = todoDao.getItem(ownerKey, itemId) ?: return
         val nowMs = System.currentTimeMillis()
         val updatedAt = Instant.now().toString()
-        todoDao.upsertItem(
-            existing.copy(
-                deletedAt = updatedAt,
-                clientUpdatedAtMs = nowMs,
-                updatedAt = updatedAt,
-            ),
-        )
-        enqueueDelete(ownerKey = ownerKey, resource = RESOURCE_TODO_ITEM, entityId = itemId, nowMs = nowMs)
+        db.withTransaction {
+            todoDao.upsertItem(
+                existing.copy(
+                    deletedAt = updatedAt,
+                    clientUpdatedAtMs = nowMs,
+                    updatedAt = updatedAt,
+                ),
+            )
+            enqueueDelete(ownerKey = ownerKey, resource = RESOURCE_TODO_ITEM, entityId = itemId, nowMs = nowMs)
+        }
         syncScheduler.requestSync()
     }
 
@@ -343,8 +360,10 @@ class TodoRepositoryImpl @Inject constructor(
                 clientUpdatedAtMs = nowMs,
                 updatedAt = updatedAt,
             )
-        todoDao.upsertItem(restored)
-        enqueueItemUpsert(ownerKey = ownerKey, item = restored, nowMs = nowMs)
+        db.withTransaction {
+            todoDao.upsertItem(restored)
+            enqueueItemUpsert(ownerKey = ownerKey, item = restored, nowMs = nowMs)
+        }
         syncScheduler.requestSync()
     }
 
@@ -369,8 +388,10 @@ class TodoRepositoryImpl @Inject constructor(
                 clientUpdatedAtMs = nowMs,
                 updatedAt = updatedAt,
             )
-        todoDao.upsertItem(next)
-        enqueueItemUpsert(ownerKey = ownerKey, item = next, nowMs = nowMs)
+        db.withTransaction {
+            todoDao.upsertItem(next)
+            enqueueItemUpsert(ownerKey = ownerKey, item = next, nowMs = nowMs)
+        }
         syncScheduler.requestSync()
     }
 
@@ -432,8 +453,10 @@ class TodoRepositoryImpl @Inject constructor(
                 updatedAt = updatedAt,
             )
 
-        todoDao.upsertOccurrence(occurrence)
-        enqueueOccurrenceUpsert(ownerKey = ownerKey, occurrence = occurrence, nowMs = nowMs)
+        db.withTransaction {
+            todoDao.upsertOccurrence(occurrence)
+            enqueueOccurrenceUpsert(ownerKey = ownerKey, occurrence = occurrence, nowMs = nowMs)
+        }
         syncScheduler.requestSync()
         return occurrenceId
     }

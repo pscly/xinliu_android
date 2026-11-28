@@ -2,11 +2,10 @@ package cc.pscly.onememos.worker
 
 import android.content.Context
 import androidx.hilt.work.HiltWorker
+import androidx.room.withTransaction
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
-import cc.pscly.onememos.core.database.dao.CollectionDao
-import cc.pscly.onememos.core.database.dao.TodoDao
-import cc.pscly.onememos.core.database.dao.TodoSyncDao
+import cc.pscly.onememos.core.database.OneMemosDatabase
 import cc.pscly.onememos.core.database.entity.CollectionItemEntity
 import cc.pscly.onememos.core.database.entity.TodoItemEntity
 import cc.pscly.onememos.core.database.entity.TodoListEntity
@@ -45,21 +44,21 @@ import java.util.UUID
 class FlowTodoSyncWorker @AssistedInject constructor(
     @Assisted appContext: Context,
     @Assisted params: WorkerParameters,
-    private val todoDao: TodoDao,
-    private val todoSyncDao: TodoSyncDao,
-    private val collectionDao: CollectionDao,
+    private val db: OneMemosDatabase,
     private val flowSyncApi: FlowSyncApi,
     private val settingsRepository: SettingsRepository,
     private val flowBackendCredentialStorage: FlowBackendCredentialStorage,
     private val todoReminderScheduler: TodoReminderScheduler,
 ) : CoroutineWorker(appContext, params) {
+    private val todoDao = db.todoDao()
+    private val todoSyncDao = db.todoSyncDao()
+    private val collectionDao = db.collectionDao()
     private val gson = Gson()
 
     private sealed interface StepResult {
-        data class Ok(val cursor: Long) : StepResult
+        data class Ok(val hasMorePages: Boolean = false) : StepResult
 
         data class Stop(
-            val cursor: Long,
             val decision: WorkerRetryPolicy.Decision.Classified,
         ) : StepResult
     }
@@ -80,27 +79,30 @@ class FlowTodoSyncWorker @AssistedInject constructor(
         todoSyncDao.upsertSyncState(startState.copy(running = true, lastError = null))
 
         val nowMs = System.currentTimeMillis()
-        var cursor = startState.cursor.coerceAtLeast(0L)
         var lastError: String? = null
-        // 显式跟踪“非 retry 的终态成功”，避免检查受限的 Result.Success 实现类型。
-        // 语义与原先 `result is Result.Success` 一致：success→重排，retry→不重排；
-        // 启动同步前的 early return 不会走到这里。
+        // 已应用的远端变更需要重排提醒，即使队列仍有下一批待传内容。
         var shouldRescheduleReminders = false
 
         val result =
             try {
-                when (val pushed = pushOutbox(ownerKey = ownerKey, token = token, cursor = cursor, runAttemptCount = runAttemptCount)) {
+                when (val pushed = pushOutbox(ownerKey = ownerKey, token = token, runAttemptCount = runAttemptCount)) {
                     is StepResult.Ok -> {
-                        cursor = pushed.cursor
-                        when (val pulled = pullChanges(ownerKey = ownerKey, token = token, cursor = cursor, runAttemptCount = runAttemptCount)) {
+                        when (val pulled = pullChanges(ownerKey = ownerKey, token = token, cursor = startState.cursor, runAttemptCount = runAttemptCount)) {
                             is StepResult.Ok -> {
-                                cursor = pulled.cursor
                                 shouldRescheduleReminders = true
-                                Result.success()
+                                val pending = todoSyncDao.hasPendingOutbox(ownerKey)
+                                when {
+                                    (pending && pushed.hasMorePages) || pulled.hasMorePages -> Result.retry()
+                                    !pending -> Result.success()
+                                    runAttemptCount < WorkerRetryPolicy.ATTEMPT_CAP -> Result.retry()
+                                    else -> {
+                                        lastError = "仍有待上传的更改，请稍后重试"
+                                        Result.success()
+                                    }
+                                }
                             }
 
                             is StepResult.Stop -> {
-                                cursor = pulled.cursor
                                 lastError = pulled.decision.userMessage
                                 shouldRescheduleReminders = !pulled.decision.retry
                                 resultFromDecision(pulled.decision)
@@ -109,7 +111,6 @@ class FlowTodoSyncWorker @AssistedInject constructor(
                     }
 
                     is StepResult.Stop -> {
-                        cursor = pushed.cursor
                         lastError = pushed.decision.userMessage
                         shouldRescheduleReminders = !pushed.decision.retry
                         resultFromDecision(pushed.decision)
@@ -128,15 +129,7 @@ class FlowTodoSyncWorker @AssistedInject constructor(
                 }
             }
 
-        todoSyncDao.upsertSyncState(
-            TodoSyncStateEntity(
-                ownerKey = ownerKey,
-                cursor = cursor,
-                running = false,
-                lastSyncAtMs = nowMs,
-                lastError = lastError,
-            ),
-        )
+        todoSyncDao.finishSync(ownerKey, lastSyncAtMs = nowMs, lastError = lastError)
 
         if (shouldRescheduleReminders) {
             // 同步完成后重排一次提醒，确保服务端下发的 reminders/due/rrule 能落到系统通知。
@@ -156,14 +149,13 @@ class FlowTodoSyncWorker @AssistedInject constructor(
     private suspend fun pushOutbox(
         ownerKey: String,
         token: String,
-        cursor: Long,
         runAttemptCount: Int,
     ): StepResult {
-        val pending = todoSyncDao.listPendingOutbox(ownerKey = ownerKey, limit = 200)
-        if (pending.isEmpty()) return StepResult.Ok(cursor)
+        val pending = todoSyncDao.listPendingOutbox(ownerKey = ownerKey, limit = PAGE_SIZE)
+        if (pending.isEmpty()) return StepResult.Ok()
 
         val mutations =
-            pending.mapNotNull { row ->
+            pending.map { row ->
                 val data = decodeDataJsonOrNull(row.dataJson)
                 FlowSyncMutation(
                     resource = row.resource,
@@ -183,25 +175,30 @@ class FlowTodoSyncWorker @AssistedInject constructor(
 
         if (!resp.isSuccessful) {
             val decision = WorkerRetryPolicy.classifyHttpCode(code = resp.code(), runAttemptCount = runAttemptCount)
-            return StepResult.Stop(cursor = cursor, decision = decision)
+            return StepResult.Stop(decision)
         }
 
         val payload = resp.body() ?: throw IOException("push 响应为空")
-        val nextCursor = maxOf(cursor, payload.cursor)
-
-        payload.applied.orEmpty().forEach { applied ->
-            todoSyncDao.deleteOutbox(
-                ownerKey = ownerKey,
-                resource = applied.resource,
-                entityId = applied.entityId,
-            )
+        val sent = pending.associateBy { it.resource to it.entityId }
+        val consumed = db.withTransaction {
+            var count = 0
+            for (applied in payload.applied.orEmpty()) {
+                val row = sent[applied.resource to applied.entityId] ?: continue
+                if (todoSyncDao.getOutbox(ownerKey, row.resource, row.entityId) != row) continue
+                todoSyncDao.deleteOutbox(ownerKey, row.resource, row.entityId)
+                count++
+            }
+            for (rejected in payload.rejected.orEmpty()) {
+                val row = sent[rejected.resource to rejected.entityId] ?: continue
+                if (todoSyncDao.getOutbox(ownerKey, row.resource, row.entityId) != row) continue
+                handleRejected(ownerKey, rejected)
+                if (todoSyncDao.getOutbox(ownerKey, row.resource, row.entityId)?.state != STATE_PENDING) count++
+            }
+            count
         }
 
-        payload.rejected.orEmpty().forEach { rejected ->
-            handleRejected(ownerKey = ownerKey, rejected = rejected)
-        }
-
-        return StepResult.Ok(nextCursor)
+        // push 的 cursor 是全局事件位置；只有本机已应用的 pull 页面可以推进读游标。
+        return StepResult.Ok(hasMorePages = pending.size == PAGE_SIZE && consumed == pending.size)
     }
 
     private suspend fun handleRejected(
@@ -336,61 +333,63 @@ class FlowTodoSyncWorker @AssistedInject constructor(
                 flowSyncApi.pull(
                     token = "Bearer $token",
                     cursor = current,
-                    limit = 200,
+                    limit = PAGE_SIZE,
                     requestId = UUID.randomUUID().toString(),
                 )
 
             if (!resp.isSuccessful) {
                 val decision = WorkerRetryPolicy.classifyHttpCode(code = resp.code(), runAttemptCount = runAttemptCount)
-                return StepResult.Stop(cursor = current, decision = decision)
+                return StepResult.Stop(decision)
             }
 
             val payload: FlowSyncPullResponse = resp.body() ?: throw IOException("pull 响应为空")
-            applyChanges(ownerKey = ownerKey, payload = payload)
-
+            if (payload.nextCursor < current || (payload.hasMore && payload.nextCursor == current)) {
+                throw IOException("同步游标未前进")
+            }
+            val appliedPage = db.withTransaction {
+                val complete = applyChanges(ownerKey, payload)
+                if (complete) {
+                    val state = todoSyncDao.getSyncState(ownerKey) ?: TodoSyncStateEntity(ownerKey = ownerKey)
+                    todoSyncDao.upsertSyncState(state.copy(cursor = payload.nextCursor, running = true, lastError = null))
+                }
+                complete
+            }
+            // 页面中仍有本地待传记录时，保留游标，下一次上传处理完后重读这一页。
+            if (!appliedPage) return StepResult.Ok()
             current = payload.nextCursor
-            todoSyncDao.upsertSyncState(
-                (todoSyncDao.getSyncState(ownerKey) ?: TodoSyncStateEntity(ownerKey = ownerKey)).copy(
-                    cursor = current,
-                    running = true,
-                    lastError = null,
-                ),
-            )
-
-            if (!payload.hasMore) break
+            if (!payload.hasMore) return StepResult.Ok()
         }
 
-        return StepResult.Ok(current)
+        return StepResult.Ok(hasMorePages = true)
+    }
+
+    private suspend fun <T> remoteRowsWithoutPending(
+        ownerKey: String,
+        resource: String,
+        rows: List<T>,
+        id: (T) -> String,
+    ): List<T> {
+        if (rows.isEmpty()) return rows
+        val pending = todoSyncDao.pendingIds(ownerKey, resource, rows.map(id)).toHashSet()
+        return rows.filterNot { id(it) in pending }
     }
 
     private suspend fun applyChanges(
         ownerKey: String,
         payload: FlowSyncPullResponse,
-    ) {
+    ): Boolean {
+        val changes = payload.changes
         val nowIso = Instant.now().toString()
-
-        val listEntities =
-            payload.changes.todoLists.map { it.toEntity(ownerKey, fallbackUpdatedAt = nowIso) }
-        if (listEntities.isNotEmpty()) {
-            todoDao.upsertLists(listEntities)
-        }
-
-        val itemEntities =
-            payload.changes.todoItems.map { it.toEntity(ownerKey, fallbackUpdatedAt = nowIso) }
-        if (itemEntities.isNotEmpty()) {
-            todoDao.upsertItems(itemEntities)
-        }
-
-        val occEntities =
-            payload.changes.todoOccurrences.map { it.toEntity(ownerKey, fallbackUpdatedAt = nowIso) }
-        if (occEntities.isNotEmpty()) {
-            todoDao.upsertOccurrences(occEntities)
-        }
-
-        val collectionDtos = payload.changes.collectionItems
-        if (collectionDtos.isNotEmpty()) {
-            applyCollectionItems(ownerKey = ownerKey, dtos = collectionDtos)
-        }
+        val lists = remoteRowsWithoutPending(ownerKey, RESOURCE_TODO_LIST, changes.todoLists) { it.id }
+        val items = remoteRowsWithoutPending(ownerKey, RESOURCE_TODO_ITEM, changes.todoItems) { it.id }
+        val occurrences = remoteRowsWithoutPending(ownerKey, RESOURCE_TODO_OCCURRENCE, changes.todoOccurrences) { it.id }
+        val collections = remoteRowsWithoutPending(ownerKey, RESOURCE_COLLECTION_ITEM, changes.collectionItems) { it.id }
+        if (lists.isNotEmpty()) todoDao.upsertLists(lists.map { it.toEntity(ownerKey, fallbackUpdatedAt = nowIso) })
+        if (items.isNotEmpty()) todoDao.upsertItems(items.map { it.toEntity(ownerKey, fallbackUpdatedAt = nowIso) })
+        if (occurrences.isNotEmpty()) todoDao.upsertOccurrences(occurrences.map { it.toEntity(ownerKey, fallbackUpdatedAt = nowIso) })
+        applyCollectionItems(ownerKey, collections)
+        return lists.size == changes.todoLists.size && items.size == changes.todoItems.size &&
+            occurrences.size == changes.todoOccurrences.size && collections.size == changes.collectionItems.size
     }
 
     private suspend fun applyCollectionItems(
@@ -548,6 +547,7 @@ class FlowTodoSyncWorker @AssistedInject constructor(
         const val UNIQUE_WORK_NAME: String = "one_memos_flow_todo_sync"
         const val TAG: String = "one_memos_flow_todo_sync"
 
+        private const val PAGE_SIZE = 200
         private const val RESOURCE_TODO_LIST = "todo_list"
         private const val RESOURCE_TODO_ITEM = "todo_item"
         private const val RESOURCE_TODO_OCCURRENCE = "todo_occurrence"

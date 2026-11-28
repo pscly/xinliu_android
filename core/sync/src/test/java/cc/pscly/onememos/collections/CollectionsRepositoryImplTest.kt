@@ -5,6 +5,7 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import cc.pscly.onememos.core.database.OneMemosDatabase
+import cc.pscly.onememos.core.database.entity.CollectionItemEntity
 import cc.pscly.onememos.data.repository.CollectionsRepositoryImpl
 import cc.pscly.onememos.domain.model.AppSettings
 import cc.pscly.onememos.domain.model.LoginMode
@@ -16,6 +17,7 @@ import cc.pscly.onememos.domain.model.SyncStatus
 import cc.pscly.onememos.domain.repository.SettingsRepository
 import cc.pscly.onememos.domain.sync.TodoSyncScheduler
 import cc.pscly.onememos.domain.util.OwnerKeyProvider
+import com.google.gson.JsonParser
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
@@ -23,6 +25,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -96,30 +99,81 @@ class CollectionsRepositoryImplTest {
         }
 
     @Test
-    fun backfillMemoRefId_updatesEntityAndWritesOutbox() =
+    fun backfillMemoRefId_enqueuesEveryReferenceToTheMemo() =
         runBlocking {
             val scheduler = FakeTodoSyncScheduler()
-            val repo =
-                CollectionsRepositoryImpl(
-                    collectionDao = db.collectionDao(),
-                    todoSyncDao = db.todoSyncDao(),
-                    settingsRepository = FakeSettingsRepository(flowOf(AppSettings(loginMode = LoginMode.BACKEND, token = "t"))),
-                    todoSyncScheduler = scheduler,
-                    ownerKeyProvider = FakeOwnerKeyProvider("o"),
-                )
-
-            val id = repo.addMemoRef(parentId = null, memo = fakeMemo(uuid = "u1", serverId = null), color = null, displayName = null)
+            val repo = repository(scheduler)
+            val memo = fakeMemo(uuid = "u1", serverId = null)
+            val ids = listOf("一", "二").map { name ->
+                repo.addMemoRef(parentId = null, memo = memo, color = null, displayName = name)
+            }
             repo.backfillMemoRefId(memoUuid = "u1", memoServerId = "memos/123")
 
-            val saved = db.collectionDao().getById(ownerKey = "o", id = id)
-            assertEquals("memos/123", saved!!.refId)
-            assertNull(saved.refLocalUuid)
+            for (id in ids) {
+                val saved = requireNotNull(db.collectionDao().getById(ownerKey = "o", id = id))
+                assertEquals("memos/123", saved.refId)
+                assertNull(saved.refLocalUuid)
+            }
+            assertEquals(ids.associateWith { "memos/123" }, pendingField("ref_id"))
+            assertEquals(1, scheduler.requestSyncCalls)
+        }
 
-            val outbox = db.todoSyncDao().listPendingOutbox(ownerKey = "o", limit = 10)
-            assertEquals(1, outbox.size)
-            assertEquals("collection_item", outbox[0].resource)
-            assertEquals("upsert", outbox[0].op)
-            assertEquals(id, outbox[0].entityId)
+    @Test
+    fun recolor_enqueuesEverySyncableItemAndSkipsLocalCopies() =
+        runBlocking {
+            val scheduler = FakeTodoSyncScheduler()
+            val repo = repository(scheduler)
+            db.collectionDao().upsertAll(listOf(folder("a"), folder("local").copy(localOnly = true), folder("b")))
+
+            repo.recolor(listOf("a", "local", "b"), "#fff")
+
+            assertEquals("#fff", db.collectionDao().getById("o", "local")?.color)
+            assertEquals(mapOf("a" to "#fff", "b" to "#fff"), pendingField("color"))
+            assertEquals(1, scheduler.requestSyncCalls)
+        }
+
+    @Test
+    fun recolor_rollsBackChangesAndEarlierOutboxRowsIfOneInsertFails() =
+        runBlocking {
+            val scheduler = FakeTodoSyncScheduler()
+            val repo = repository(scheduler)
+            db.collectionDao().upsertAll(listOf(folder("a"), folder("b")))
+            db.openHelper.writableDatabase.execSQL(
+                """CREATE TRIGGER reject_second_item BEFORE INSERT ON todo_sync_outbox
+                    WHEN NEW.entityId = 'b' BEGIN SELECT RAISE(ABORT, 'reject_second_item'); END""",
+            )
+
+            val result = runCatching { repo.recolor(listOf("a", "b"), "#fff") }
+
+            assertTrue("第二条入队需要触发测试约束", result.isFailure)
+            assertEquals(listOf(null, null), db.collectionDao().listAll("o").map { it.color })
+            assertEquals(emptyList<String>(), db.todoSyncDao().listPendingOutbox("o", 10).map { it.entityId })
+            assertEquals(0, scheduler.requestSyncCalls)
+        }
+
+    @Test
+    fun move_enqueuesEveryMovedItemWithItsNewParent() =
+        runBlocking {
+            val scheduler = FakeTodoSyncScheduler()
+            val repo = repository(scheduler)
+            db.collectionDao().upsertAll(listOf(folder("a"), folder("b"), folder("target")))
+
+            repo.move(listOf("a", "b"), targetParentId = "target")
+
+            assertEquals(mapOf("a" to "target", "b" to "target"), pendingField("parent_id"))
+            assertEquals(1, scheduler.requestSyncCalls)
+        }
+
+    @Test
+    fun reorder_enqueuesEveryItemWithItsNewPosition() =
+        runBlocking {
+            val scheduler = FakeTodoSyncScheduler()
+            val repo = repository(scheduler)
+            db.collectionDao().upsertAll(listOf(folder("a"), folder("b").copy(sortOrder = 1)))
+
+            repo.reorder(parentId = null, orderedIds = listOf("b", "a"))
+
+            assertEquals(mapOf("b" to "0", "a" to "1"), pendingField("sort_order"))
             assertEquals(1, scheduler.requestSyncCalls)
         }
 
@@ -150,6 +204,25 @@ class CollectionsRepositoryImplTest {
             assertEquals(setOf(folderId, memoId), outbox.map { it.entityId }.toSet())
             assertEquals(setOf("delete"), outbox.map { it.op }.toSet())
             assertEquals(1, scheduler.requestSyncCalls)
+        }
+
+    private fun repository(scheduler: TodoSyncScheduler) =
+        CollectionsRepositoryImpl(
+            collectionDao = db.collectionDao(),
+            todoSyncDao = db.todoSyncDao(),
+            settingsRepository = FakeSettingsRepository(flowOf(AppSettings(loginMode = LoginMode.BACKEND, token = "t"))),
+            todoSyncScheduler = scheduler,
+            ownerKeyProvider = FakeOwnerKeyProvider("o"),
+        )
+
+    private fun folder(id: String) = CollectionItemEntity(ownerKey = "o", id = id, itemType = "folder", name = id)
+
+    private suspend fun pendingField(field: String): Map<String, String> =
+        db.todoSyncDao().listPendingOutbox(ownerKey = "o", limit = 10).associate { row ->
+            assertEquals("collection_item", row.resource)
+            assertEquals("upsert", row.op)
+            val data = JsonParser.parseString(requireNotNull(row.dataJson)).asJsonObject
+            row.entityId to data.get(field).asString
         }
 
     private class FakeTodoSyncScheduler : TodoSyncScheduler {

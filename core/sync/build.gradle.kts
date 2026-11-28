@@ -28,6 +28,7 @@ tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach 
 dependencies {
     implementation(project(":core:domain"))
     implementation(project(":core:database"))
+    implementation(libs.room.ktx)
     implementation(project(":core:navigation"))
     implementation(project(":core:network"))
     implementation(project(":core:data"))
@@ -51,6 +52,6 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
-    testImplementation(libs.room.runtime)
+    testImplementation("androidx.work:work-testing:${libs.versions.work.get()}")
     testImplementation(libs.retrofit.converter.gson)
 }

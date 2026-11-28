@@ -30,6 +30,7 @@ tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach 
 dependencies {
     implementation(project(":core:domain"))
     implementation(project(":core:database"))
+    implementation(libs.room.ktx)
     implementation(project(":core:network"))
 
     implementation(libs.androidx.paging.runtime.ktx)
