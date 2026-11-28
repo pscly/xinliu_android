@@ -1,28 +1,31 @@
 package cc.pscly.onememos.ui.feature.settings.hub
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
@@ -45,7 +48,9 @@ import cc.pscly.onememos.navigation.RecordEditingSettingsKey
 import cc.pscly.onememos.navigation.ReminderCalendarSettingsKey
 import cc.pscly.onememos.navigation.StorageOfflineSettingsKey
 import cc.pscly.onememos.ui.component.InkCard
-import cc.pscly.onememos.ui.component.ScrollPaperSurface
+import cc.pscly.onememos.ui.component.InkSettingsPage
+import cc.pscly.onememos.ui.theme.InkBorder
+import cc.pscly.onememos.ui.theme.InkShape
 import cc.pscly.onememos.ui.theme.InkSpacing
 
 private data class HubRow(
@@ -63,12 +68,14 @@ private data class HubRow(
 @Composable
 fun SettingsHubScreen(
     onOpen: (OneMemosNavKey) -> Unit,
+    onOpenDrawer: (() -> Unit)? = null,
     viewModel: SettingsHubViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     SettingsHubContent(
         snapshot = uiState.snapshot,
         onOpen = onOpen,
+        onOpenDrawer = onOpenDrawer,
     )
 }
 
@@ -77,54 +84,41 @@ fun SettingsHubContent(
     snapshot: SettingsHubSnapshot?,
     onOpen: (OneMemosNavKey) -> Unit,
     modifier: Modifier = Modifier,
+    onOpenDrawer: (() -> Unit)? = null,
 ) {
     val rows = hubRows(snapshot)
-    val scroll = rememberScrollState()
-    BoxWithConstraints(
-        modifier =
-            modifier
-                .fillMaxSize()
-                .testTag("settings_hub_root"),
-    ) {
-        val contentMax = maxWidth.coerceAtMost(InkSpacing.ContentMaxWidth)
-        Box(
-            modifier = Modifier.fillMaxSize(),
-            contentAlignment = Alignment.TopCenter,
-        ) {
-            ScrollPaperSurface(
-                modifier =
-                    Modifier
-                        .widthIn(max = contentMax)
-                        .fillMaxWidth()
-                        .fillMaxSize(),
-                scrollOffsetPx = scroll.value.toFloat(),
-            ) {
-                Column(
-                    modifier =
-                        Modifier
-                            .fillMaxSize()
-                            .verticalScroll(scroll)
-                            .padding(vertical = InkSpacing.X8)
-                            .testTag("settings_hub_list"),
-                    verticalArrangement = Arrangement.spacedBy(InkSpacing.X10),
-                ) {
-                    Text(
-                        text = stringResource(R.string.settings_hub_title),
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
+    InkSettingsPage(
+        title = stringResource(R.string.settings_hub_title),
+        modifier = modifier.testTag("settings_hub_root"),
+        titleTestTag = "settings_hub_title",
+        listTestTag = "settings_hub_list",
+        navigationIcon =
+            if (onOpenDrawer != null) {
+                {
+                    IconButton(
+                        onClick = onOpenDrawer,
                         modifier =
-                            Modifier
-                                .padding(bottom = InkSpacing.X4)
-                                .testTag("settings_hub_title"),
-                    )
-                    rows.forEach { row ->
-                        HubSectionRow(
-                            row = row,
-                            onOpen = onOpen,
+                            Modifier.sizeIn(
+                                minWidth = InkSpacing.TouchTargetMin,
+                                minHeight = InkSpacing.TouchTargetMin,
+                            ),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Menu,
+                            contentDescription = "菜单",
+                            tint = MaterialTheme.colorScheme.onSurface,
                         )
                     }
                 }
-            }
+            } else {
+                null
+            },
+    ) {
+        rows.forEach { row ->
+            HubSectionRow(
+                row = row,
+                onOpen = onOpen,
+            )
         }
     }
 }
@@ -215,6 +209,11 @@ private fun HubSectionRow(
     InkCard(
         onClick = { onOpen(row.key) },
         contentDescription = contentDesc,
+        contentPadding =
+            PaddingValues(
+                horizontal = InkSpacing.CardPaddingH,
+                vertical = InkSpacing.CardPaddingV,
+            ),
         modifier =
             Modifier
                 .fillMaxWidth()
@@ -228,16 +227,23 @@ private fun HubSectionRow(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = row.index.toString(),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary,
+            Box(
                 modifier =
                     Modifier
-                        .padding(end = InkSpacing.X12)
-                        .testTag("${row.testTag}_index"),
-            )
+                        .size(InkSpacing.X28)
+                        .clip(InkShape.Tag)
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = InkBorder.StampFill)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = row.index.toString(),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.testTag("${row.testTag}_index"),
+                )
+            }
+            Spacer(modifier = Modifier.width(InkSpacing.X12))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
@@ -249,13 +255,16 @@ private fun HubSectionRow(
                 if (issueText != null) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(top = InkSpacing.X2),
+                        modifier = Modifier.padding(top = InkSpacing.X4),
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Warning,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.padding(end = InkSpacing.X4),
+                            modifier =
+                                Modifier
+                                    .size(InkSpacing.X16)
+                                    .padding(end = InkSpacing.X4),
                         )
                         Text(
                             text = issueText,
@@ -271,12 +280,12 @@ private fun HubSectionRow(
                     Text(
                         text = line,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = InkBorder.MetaMuted),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier =
                             Modifier
-                                .padding(top = if (i == 0 && issueText == null) InkSpacing.X2 else 0.dp)
+                                .padding(top = if (i == 0 && issueText == null) InkSpacing.X4 else 0.dp)
                                 .testTag("${row.testTag}_summary_$i"),
                     )
                 }
@@ -287,14 +296,15 @@ private fun HubSectionRow(
             ) {
                 Text(
                     text = enterLabel,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = InkBorder.MetaMuted),
                     modifier = Modifier.testTag("${row.testTag}_enter"),
                 )
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = InkBorder.MetaMuted),
+                    modifier = Modifier.size(InkSpacing.X18),
                 )
             }
         }

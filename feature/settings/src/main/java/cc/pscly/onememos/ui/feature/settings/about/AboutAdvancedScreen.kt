@@ -49,7 +49,7 @@ import cc.pscly.onememos.domain.settings.SettingsCapabilityError
 import cc.pscly.onememos.domain.settings.UpdateSettingsPhase
 import cc.pscly.onememos.feature.settings.R
 import cc.pscly.onememos.ui.component.InkCard
-import cc.pscly.onememos.ui.component.ScrollPaperSurface
+import cc.pscly.onememos.ui.component.InkSettingsPage
 import cc.pscly.onememos.ui.feature.settings.common.SettingsConfirmation
 import cc.pscly.onememos.ui.theme.InkSpacing
 import cc.pscly.onememos.ui.theme.PaperInkAlertDialog
@@ -83,6 +83,7 @@ internal const val DEVELOPER_UNLOCK_PASSWORD = "pscly"
 fun AboutAdvancedScreen(
     confirmation: SettingsConfirmation?,
     onDismissConfirmation: () -> Unit,
+    onBack: (() -> Unit)? = null,
     viewModel: AboutAdvancedViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -110,6 +111,7 @@ fun AboutAdvancedScreen(
                 onSetDeveloperOptions = viewModel::onSetDeveloperOptions,
             ),
         showRebuildConfirm = confirmation == SettingsConfirmation.REBUILD_DERIVED_FIELDS,
+        onBack = onBack,
     )
 }
 
@@ -119,10 +121,10 @@ fun AboutAdvancedContent(
     callbacks: AboutAdvancedContentCallbacks,
     showRebuildConfirm: Boolean,
     modifier: Modifier = Modifier,
+    onBack: (() -> Unit)? = null,
 ) {
     val snapshot = state.snapshot
     val busy = state.actionsDisabled
-    val scroll = rememberScrollState()
     var showUnlockDialog by remember { mutableStateOf(false) }
     var unlockPassword by remember { mutableStateOf("") }
     var unlockError by remember { mutableStateOf<String?>(null) }
@@ -143,41 +145,13 @@ fun AboutAdvancedContent(
             "$announcementText#${state.announcementToken}"
         }
 
-    BoxWithConstraints(
-        modifier =
-            modifier
-                .fillMaxSize()
-                .testTag("settings_about_root"),
+    InkSettingsPage(
+        title = stringResource(R.string.settings_about_title),
+        onBack = onBack,
+        titleTestTag = "settings_about_title",
+        listTestTag = "settings_about_list",
+        modifier = modifier.testTag("settings_about_root"),
     ) {
-        val contentMax = maxWidth.coerceAtMost(InkSpacing.ContentMaxWidth)
-        Box(
-            modifier = Modifier.fillMaxSize(),
-            contentAlignment = Alignment.TopCenter,
-        ) {
-            ScrollPaperSurface(
-                modifier =
-                    Modifier
-                        .widthIn(max = contentMax)
-                        .fillMaxWidth()
-                        .fillMaxSize(),
-                scrollOffsetPx = scroll.value.toFloat(),
-            ) {
-                Column(
-                    modifier =
-                        Modifier
-                            .fillMaxSize()
-                            .verticalScroll(scroll)
-                            .padding(horizontal = InkSpacing.X16, vertical = InkSpacing.X8)
-                            .testTag("settings_about_list"),
-                    verticalArrangement = Arrangement.spacedBy(InkSpacing.X12),
-                ) {
-                    Text(
-                        text = stringResource(R.string.settings_about_title),
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.testTag("settings_about_title"),
-                    )
-
                     Text(
                         text = announcementLabel.ifEmpty { " " },
                         style = MaterialTheme.typography.bodySmall,
@@ -281,9 +255,6 @@ fun AboutAdvancedContent(
                             onOptions = callbacks.onSetDeveloperOptions,
                         )
                     }
-                }
-            }
-        }
     }
 
     if (showRebuildConfirm) {

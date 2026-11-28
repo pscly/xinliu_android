@@ -104,6 +104,7 @@ object SettingsEntryContributor : FeatureEntryContributor {
                     val viewModel = hiltViewModel<SettingsHubViewModel>()
                     SettingsHubScreen(
                         onOpen = { target -> navigator.push(target) },
+                        onOpenDrawer = host::openDrawer,
                         viewModel = viewModel,
                     )
                 }
@@ -161,7 +162,7 @@ object SettingsEntryContributor : FeatureEntryContributor {
                             viewModel.onIntent(ReminderCalendarUserIntent.ApplyPlatformResult(it))
                         },
                     )
-                    ReminderCalendarScreen(viewModel = viewModel)
+                    ReminderCalendarScreen(onBack = { navigator.back() }, viewModel = viewModel)
                 }
             StorageOfflineSettingsKey ->
                 NavEntry(key) {
@@ -175,6 +176,7 @@ object SettingsEntryContributor : FeatureEntryContributor {
                     StorageOfflineScreen(
                         confirmation = confirmation,
                         onDismissConfirmation = { confirmation = null },
+                        onBack = { navigator.back() },
                         viewModel = viewModel,
                     )
                 }
@@ -190,7 +192,7 @@ object SettingsEntryContributor : FeatureEntryContributor {
                             )
                         },
                     )
-                    AppearanceInteractionScreen(viewModel = viewModel)
+                    AppearanceInteractionScreen(onBack = { navigator.back() }, viewModel = viewModel)
                 }
             AboutAdvancedSettingsKey ->
                 NavEntry(key) {
@@ -204,6 +206,7 @@ object SettingsEntryContributor : FeatureEntryContributor {
                     AboutAdvancedScreen(
                         confirmation = confirmation,
                         onDismissConfirmation = { confirmation = null },
+                        onBack = { navigator.back() },
                         viewModel = viewModel,
                     )
                 }

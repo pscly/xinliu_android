@@ -40,13 +40,17 @@ import cc.pscly.onememos.domain.settings.SettingsCapabilityError
 import cc.pscly.onememos.feature.settings.R
 import cc.pscly.onememos.ui.component.InkCard
 import cc.pscly.onememos.ui.component.InkLoading
-import cc.pscly.onememos.ui.component.ScrollPaperSurface
+import cc.pscly.onememos.ui.component.InkSectionHeader
+import cc.pscly.onememos.ui.component.InkSettingsPage
 import cc.pscly.onememos.ui.theme.InkSpacing
 
 @Composable
-fun ReminderCalendarScreen(viewModel: ReminderCalendarViewModel = hiltViewModel()) {
+fun ReminderCalendarScreen(
+    onBack: (() -> Unit)? = null,
+    viewModel: ReminderCalendarViewModel = hiltViewModel(),
+) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    ReminderCalendarContent(uiState = uiState, onIntent = viewModel::onIntent)
+    ReminderCalendarContent(uiState = uiState, onIntent = viewModel::onIntent, onBack = onBack)
 }
 
 @Composable
@@ -54,30 +58,14 @@ fun ReminderCalendarContent(
     uiState: ReminderCalendarUiState,
     onIntent: (ReminderCalendarUserIntent) -> Unit,
     modifier: Modifier = Modifier,
+    onBack: (() -> Unit)? = null,
 ) {
-    val scroll = rememberScrollState()
-    BoxWithConstraints(modifier.fillMaxSize()) {
-        val contentMax = maxWidth.coerceAtMost(InkSpacing.ContentMaxWidth)
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-            ScrollPaperSurface(
-                modifier =
-                    Modifier
-                        .widthIn(max = contentMax)
-                        .fillMaxWidth()
-                        .fillMaxSize()
-                        .testTag("settings_reminder_content"),
-                scrollOffsetPx = scroll.value.toFloat(),
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxSize().verticalScroll(scroll).padding(vertical = InkSpacing.X8),
-                    verticalArrangement = Arrangement.spacedBy(InkSpacing.X10),
-                ) {
-                    Text(
-                        text = stringResource(R.string.settings_reminder_title),
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+    InkSettingsPage(
+        title = stringResource(R.string.settings_reminder_title),
+        onBack = onBack,
+        listTestTag = "settings_reminder_content",
+        modifier = modifier,
+    ) {
                     val snapshot = uiState.snapshot
                     if (snapshot == null) {
                         InkLoading(message = stringResource(R.string.settings_reminder_loading))
@@ -159,20 +147,12 @@ fun ReminderCalendarContent(
                             ) { Text(stringResource(R.string.settings_reminder_reschedule)) }
                         }
                     }
-                }
-            }
-        }
     }
 }
 
 @Composable
 private fun SectionTitle(textRes: Int) {
-    Text(
-        text = stringResource(textRes),
-        style = MaterialTheme.typography.titleLarge,
-        fontWeight = FontWeight.SemiBold,
-        modifier = Modifier.padding(top = InkSpacing.X4),
-    )
+    InkSectionHeader(title = stringResource(textRes))
 }
 
 @Composable

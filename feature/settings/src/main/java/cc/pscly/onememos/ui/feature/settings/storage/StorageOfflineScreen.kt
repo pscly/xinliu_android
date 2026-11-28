@@ -44,7 +44,8 @@ import cc.pscly.onememos.domain.settings.StorageOfflineSettingsCommand
 import cc.pscly.onememos.domain.settings.StorageOfflineSettingsSnapshot
 import cc.pscly.onememos.feature.settings.R
 import cc.pscly.onememos.ui.component.InkCard
-import cc.pscly.onememos.ui.component.ScrollPaperSurface
+import cc.pscly.onememos.ui.component.InkSectionHeader
+import cc.pscly.onememos.ui.component.InkSettingsPage
 import cc.pscly.onememos.ui.component.SealIconButton
 import cc.pscly.onememos.ui.feature.settings.common.SettingsConfirmation
 import cc.pscly.onememos.ui.theme.InkSpacing
@@ -80,6 +81,7 @@ sealed interface StorageOfflineUiAction {
 fun StorageOfflineScreen(
     confirmation: SettingsConfirmation?,
     onDismissConfirmation: () -> Unit,
+    onBack: (() -> Unit)? = null,
     viewModel: StorageOfflineViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -89,6 +91,7 @@ fun StorageOfflineScreen(
         confirmation = confirmation,
         onAction = viewModel::dispatch,
         onDismissConfirmation = onDismissConfirmation,
+        onBack = onBack,
     )
 }
 
@@ -99,6 +102,7 @@ fun StorageOfflineContent(
     onAction: (StorageOfflineUiAction) -> Unit,
     onDismissConfirmation: () -> Unit,
     modifier: Modifier = Modifier,
+    onBack: (() -> Unit)? = null,
 ) {
     val stateText =
         when {
@@ -107,42 +111,16 @@ fun StorageOfflineContent(
             uiState.cleanupActive -> stringResource(R.string.settings_storage_state_cleaning)
             else -> stringResource(R.string.settings_storage_state_ready)
         }
-    val scroll = rememberScrollState()
 
-    BoxWithConstraints(
+    InkSettingsPage(
+        title = stringResource(R.string.settings_storage_title),
+        onBack = onBack,
         modifier =
             modifier
-                .fillMaxSize()
                 .testTag("settings_storage_root")
                 .semantics { stateDescription = stateText },
     ) {
-        val contentMaxWidth = maxWidth.coerceAtMost(InkSpacing.ContentMaxWidth)
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-            ScrollPaperSurface(
-                modifier =
-                    Modifier
-                        .widthIn(max = contentMaxWidth)
-                        .fillMaxWidth()
-                        .fillMaxSize(),
-                scrollOffsetPx = scroll.value.toFloat(),
-            ) {
-                Column(
-                    modifier =
-                        Modifier
-                            .fillMaxSize()
-                            .verticalScroll(scroll)
-                            .padding(vertical = InkSpacing.X8),
-                    verticalArrangement = Arrangement.spacedBy(InkSpacing.X10),
-                ) {
-                    Text(
-                        text = stringResource(R.string.settings_storage_title),
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    StorageOfflineBody(uiState = uiState, onAction = onAction)
-                }
-            }
-        }
+        StorageOfflineBody(uiState = uiState, onAction = onAction)
     }
 
     StorageCleanupConfirmation(
@@ -446,11 +424,7 @@ private fun CleanupSection(
     inProgress: Boolean,
     onAction: (StorageOfflineUiAction) -> Unit,
 ) {
-    Text(
-        text = stringResource(R.string.settings_storage_cleanup_title),
-        style = MaterialTheme.typography.titleMedium,
-        fontWeight = FontWeight.SemiBold,
-    )
+    InkSectionHeader(title = stringResource(R.string.settings_storage_cleanup_title))
     if (inProgress) {
         Text(
             text = stringResource(R.string.settings_storage_cleanup_in_progress),

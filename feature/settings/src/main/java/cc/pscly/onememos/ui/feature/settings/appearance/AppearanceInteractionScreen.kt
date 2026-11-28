@@ -1,23 +1,37 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package cc.pscly.onememos.ui.feature.settings.appearance
 
 import android.os.Build
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -29,15 +43,16 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cc.pscly.onememos.domain.model.ReadingFontScale
@@ -51,17 +66,27 @@ import cc.pscly.onememos.domain.model.ThemeTexture
 import cc.pscly.onememos.domain.settings.AppearanceInteractionSettingsSnapshot
 import cc.pscly.onememos.domain.settings.SettingsCapabilityError
 import cc.pscly.onememos.feature.settings.R
+import cc.pscly.onememos.ui.accessibility.PaperInkFocusIndicator
 import cc.pscly.onememos.ui.accessibility.ReducedMotion
 import cc.pscly.onememos.ui.component.InkCard
-import cc.pscly.onememos.ui.component.ScrollPaperSurface
+import cc.pscly.onememos.ui.component.InkHairlineDivider
+import cc.pscly.onememos.ui.component.InkSectionHeader
+import cc.pscly.onememos.ui.component.InkSettingsPage
+import cc.pscly.onememos.ui.theme.InkBorder
+import cc.pscly.onememos.ui.theme.InkShape
 import cc.pscly.onememos.ui.theme.InkSpacing
+import cc.pscly.onememos.ui.theme.LocalInkDisabledColors
 import kotlin.math.roundToInt
 
 internal fun appearanceInk(colors: ColorScheme) = colors.onSurface
 
-@Composable fun AppearanceInteractionScreen(viewModel: AppearanceInteractionViewModel = hiltViewModel()) {
+@Composable
+fun AppearanceInteractionScreen(
+    onBack: (() -> Unit)? = null,
+    viewModel: AppearanceInteractionViewModel = hiltViewModel(),
+) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    AppearanceInteractionContent(uiState, viewModel::onIntent)
+    AppearanceInteractionContent(uiState, viewModel::onIntent, onBack = onBack)
 }
 
 @Composable
@@ -69,55 +94,54 @@ fun AppearanceInteractionContent(
     uiState: AppearanceInteractionUiState,
     onIntent: (AppearanceInteractionUserIntent) -> Unit,
     modifier: Modifier = Modifier,
+    onBack: (() -> Unit)? = null,
 ) {
-    val scroll = rememberScrollState()
-    val motionDescription = stringResource(if (ReducedMotion.current) {
-        R.string.settings_appearance_reduced_motion_on
-    } else R.string.settings_appearance_reduced_motion_off)
-    BoxWithConstraints(
-        modifier = modifier.fillMaxSize().semantics { stateDescription = motionDescription }
-            .testTag("settings_appearance_root"),
+    val motionDescription =
+        stringResource(
+            if (ReducedMotion.current) {
+                R.string.settings_appearance_reduced_motion_on
+            } else {
+                R.string.settings_appearance_reduced_motion_off
+            },
+        )
+    InkSettingsPage(
+        title = stringResource(R.string.settings_appearance_title),
+        subtitle = stringResource(R.string.settings_appearance_description),
+        onBack = onBack,
+        listTestTag = "settings_appearance_list",
+        modifier =
+            modifier
+                .semantics { stateDescription = motionDescription }
+                .testTag("settings_appearance_root"),
     ) {
-        val contentMax = maxWidth.coerceAtMost(InkSpacing.ContentMaxWidth)
-        ScrollPaperSurface(
-            modifier = Modifier.align(Alignment.TopCenter).widthIn(max = contentMax).fillMaxSize(),
-            scrollOffsetPx = scroll.value.toFloat(),
-        ) {
-            Column(modifier = Modifier.fillMaxSize().verticalScroll(scroll).padding(vertical = InkSpacing.X8)
-                .testTag("settings_appearance_list"), verticalArrangement = Arrangement.spacedBy(InkSpacing.X16)) {
-                Text(stringResource(R.string.settings_appearance_title),
-                    style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                Text(
-                    stringResource(R.string.settings_appearance_description),
-                    style = MaterialTheme.typography.bodyMedium, color = appearanceInk(MaterialTheme.colorScheme),
-                )
-                AppearanceBody(uiState, onIntent)
-            }
-        }
+        AppearanceBody(uiState, onIntent)
     }
 }
 
-@Composable private fun AppearanceBody(
+@Composable
+private fun AppearanceBody(
     uiState: AppearanceInteractionUiState,
     onIntent: (AppearanceInteractionUserIntent) -> Unit,
 ) {
     uiState.persistentError?.let { error ->
-        Text(errorText(error), color = MaterialTheme.colorScheme.error,
+        Text(
+            errorText(error),
+            color = MaterialTheme.colorScheme.error,
             style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        )
     }
-    val snapshot = uiState.snapshot ?: run {
-        Text(stringResource(R.string.settings_appearance_loading), style = MaterialTheme.typography.bodyLarge)
-        return
-    }
+    val snapshot =
+        uiState.snapshot ?: run {
+            Text(stringResource(R.string.settings_appearance_loading), style = MaterialTheme.typography.bodyLarge)
+            return
+        }
     PresetSection(snapshot, uiState.controlsEnabled, onIntent)
     ModeSection(snapshot, uiState.controlsEnabled, onIntent)
-    AdvancedSection(snapshot, uiState.controlsEnabled, onIntent)
-    TagColorSection(snapshot, uiState.controlsEnabled, onIntent)
     ReadingSection(snapshot, uiState.controlsEnabled, onIntent)
-    ListMarkdownSection(snapshot, uiState.controlsEnabled, onIntent)
-    OverlaySection(snapshot, uiState.controlsEnabled, onIntent)
+    InteractionSwitchesSection(snapshot, uiState.controlsEnabled, onIntent)
     DurationSection(snapshot.sealStampDurationMs, uiState.controlsEnabled, onIntent)
+    AdvancedSection(snapshot, uiState.controlsEnabled, onIntent)
 }
 
 @Composable
@@ -126,10 +150,11 @@ private fun PresetSection(
     enabled: Boolean,
     onIntent: (AppearanceInteractionUserIntent) -> Unit,
 ) {
-    SettingsSection(stringResource(R.string.settings_appearance_preset_title)) {
+    InkSectionHeader(title = stringResource(R.string.settings_appearance_preset_title))
+    Column(verticalArrangement = Arrangement.spacedBy(InkSpacing.X8)) {
         FactoryPresetOption.entries.forEach { option ->
             val selected = snapshot.themeDescriptor == option.descriptor
-            ChoiceCard(
+            PresetChoiceCard(
                 title = stringResource(option.titleRes),
                 subtitle = stringResource(option.subtitleRes),
                 selected = selected,
@@ -149,15 +174,270 @@ private fun ModeSection(
     enabled: Boolean,
     onIntent: (AppearanceInteractionUserIntent) -> Unit,
 ) {
-    SettingsSection(stringResource(R.string.settings_appearance_mode_title)) {
-        ModeOption.entries.forEach { option ->
-            ChoiceCard(
-                title = stringResource(option.labelRes),
-                subtitle = null,
-                selected = snapshot.themeMode == option.mode,
+    InkSectionHeader(title = stringResource(R.string.settings_appearance_mode_title))
+    InkCard(
+        contentPadding = PaddingValues(horizontal = InkSpacing.CardPaddingH, vertical = InkSpacing.X12),
+    ) {
+        ChoiceChipFlow {
+            ModeOption.entries.forEach { option ->
+                ChoicePill(
+                    title = stringResource(option.labelRes),
+                    selected = snapshot.themeMode == option.mode,
+                    enabled = enabled,
+                    testTag = option.testTag,
+                    onClick = { onIntent(AppearanceInteractionUserIntent.SetThemeMode(option.mode)) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReadingSection(
+    snapshot: AppearanceInteractionSettingsSnapshot,
+    enabled: Boolean,
+    onIntent: (AppearanceInteractionUserIntent) -> Unit,
+) {
+    InkSectionHeader(title = stringResource(R.string.settings_appearance_reading_title))
+    InkCard(
+        contentPadding = PaddingValues(horizontal = InkSpacing.CardPaddingH, vertical = InkSpacing.CardPaddingV),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(InkSpacing.X10)) {
+            GroupSubLabel(stringResource(R.string.settings_appearance_reading_font_title))
+            ChoiceChipFlow {
+                ReadingFontOption.entries.forEach { option ->
+                    ChoicePill(
+                        title = stringResource(option.labelRes),
+                        selected = snapshot.readingFontScale == option.scale,
+                        enabled = enabled,
+                        testTag = option.testTag,
+                        onClick = {
+                            onIntent(AppearanceInteractionUserIntent.SetReadingFontScale(option.scale))
+                        },
+                    )
+                }
+            }
+
+            InkHairlineDivider()
+
+            GroupSubLabel(stringResource(R.string.settings_appearance_reading_line_title))
+            ChoiceChipFlow {
+                ReadingLineOption.entries.forEach { option ->
+                    ChoicePill(
+                        title = stringResource(option.labelRes),
+                        selected = snapshot.lineHeight == option.lineHeight,
+                        enabled = enabled,
+                        testTag = option.testTag,
+                        onClick = {
+                            onIntent(
+                                AppearanceInteractionUserIntent.SetReadingLineHeight(option.lineHeight),
+                            )
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InteractionSwitchesSection(
+    snapshot: AppearanceInteractionSettingsSnapshot,
+    enabled: Boolean,
+    onIntent: (AppearanceInteractionUserIntent) -> Unit,
+) {
+    InkSectionHeader(title = "交互与显示")
+    InkCard(
+        contentPadding = PaddingValues(horizontal = InkSpacing.CardPaddingH, vertical = InkSpacing.X6),
+    ) {
+        AppearanceSwitchRow(
+            title = stringResource(R.string.settings_appearance_tag_color_title),
+            description = stringResource(R.string.settings_appearance_tag_color_description),
+            checked = snapshot.tagChipColorful,
+            enabled = enabled,
+            semanticsRes = R.string.settings_appearance_tag_color_semantics,
+            testTag = "settings_appearance_tag_color",
+            onToggle = { onIntent(AppearanceInteractionUserIntent.SetTagChipColorful(!snapshot.tagChipColorful)) },
+        )
+        InkHairlineDivider()
+        AppearanceSwitchRow(
+            title = stringResource(R.string.settings_appearance_list_md_title),
+            description = stringResource(R.string.settings_appearance_list_md_description),
+            checked = snapshot.listMarkdownImmediateLoad,
+            enabled = enabled,
+            semanticsRes = R.string.settings_appearance_list_md_semantics,
+            testTag = "settings_appearance_list_md",
+            onToggle = {
+                onIntent(
+                    AppearanceInteractionUserIntent.SetListMarkdownImmediateLoad(
+                        !snapshot.listMarkdownImmediateLoad,
+                    ),
+                )
+            },
+        )
+        InkHairlineDivider()
+        AppearanceSwitchRow(
+            title = stringResource(R.string.settings_appearance_overlay_title),
+            description = stringResource(R.string.settings_appearance_overlay_description),
+            checked = snapshot.quickCaptureOverlayEnabled,
+            enabled = enabled,
+            semanticsRes = R.string.settings_appearance_overlay_semantics,
+            testTag = "settings_appearance_overlay",
+            onToggle = {
+                onIntent(
+                    AppearanceInteractionUserIntent.SetQuickCaptureOverlayEnabled(
+                        !snapshot.quickCaptureOverlayEnabled,
+                    ),
+                )
+            },
+        )
+    }
+}
+
+@Composable
+private fun AppearanceSwitchRow(
+    title: String,
+    description: String,
+    checked: Boolean,
+    enabled: Boolean,
+    semanticsRes: Int,
+    testTag: String,
+    onToggle: () -> Unit,
+) {
+    val status =
+        stringResource(
+            if (checked) R.string.settings_appearance_enabled else R.string.settings_appearance_disabled,
+        )
+    val contentDesc = stringResource(semanticsRes, status)
+    val interactionSource = remember { MutableInteractionSource() }
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = InkSpacing.TouchTargetMin)
+                .clickable(
+                    enabled = enabled,
+                    interactionSource = interactionSource,
+                    indication = null,
+                    role = Role.Switch,
+                    onClick = onToggle,
+                )
+                .semantics(mergeDescendants = true) {
+                    contentDescription = contentDesc
+                    stateDescription = status
+                    if (!enabled) disabled()
+                }
+                .testTag(testTag)
+                .padding(vertical = InkSpacing.X10),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(InkSpacing.X8),
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = appearanceInk(MaterialTheme.colorScheme),
+                )
+                Text(
+                    text = status,
+                    style = MaterialTheme.typography.labelSmall,
+                    color =
+                        if (checked) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = InkBorder.MetaMuted)
+                        },
+                )
+            }
+            Spacer(modifier = Modifier.height(InkSpacing.X2))
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Spacer(modifier = Modifier.width(InkSpacing.X12))
+        Switch(
+            checked = checked,
+            onCheckedChange = null,
+            enabled = enabled,
+        )
+    }
+}
+
+@Composable
+private fun DurationSection(
+    persistedValue: Int,
+    enabled: Boolean,
+    onIntent: (AppearanceInteractionUserIntent) -> Unit,
+) {
+    var sliderValue by remember(persistedValue) {
+        mutableFloatStateOf(persistedValue.coerceIn(DURATION_MIN_MS, DURATION_MAX_MS).toFloat())
+    }
+    val value = sliderValue.roundToInt()
+    val valueText = stringResource(R.string.settings_appearance_duration_value, value)
+    val semantics = stringResource(R.string.settings_appearance_duration_semantics, value)
+    val ink = appearanceInk(MaterialTheme.colorScheme)
+    InkCard(
+        contentPadding = PaddingValues(horizontal = InkSpacing.CardPaddingH, vertical = InkSpacing.CardPaddingV),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = stringResource(R.string.settings_appearance_duration_title),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = ink,
+            )
+            Text(
+                text = valueText,
+                color = MaterialTheme.colorScheme.primary,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+        Box(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = InkSpacing.TouchTargetMin)
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = semantics
+                        stateDescription = valueText
+                        progressBarRangeInfo =
+                            ProgressBarRangeInfo(
+                                sliderValue,
+                                DURATION_MIN_MS.toFloat()..DURATION_MAX_MS.toFloat(),
+                            )
+                        if (!enabled) disabled()
+                    }
+                    .testTag("settings_appearance_duration_slider"),
+            contentAlignment = Alignment.Center,
+        ) {
+            Slider(
+                value = sliderValue,
+                onValueChange = { sliderValue = it.roundToInt().toFloat() },
+                onValueChangeFinished = {
+                    if (value != persistedValue) {
+                        onIntent(AppearanceInteractionUserIntent.SetSealStampDurationMs(value))
+                    }
+                },
                 enabled = enabled,
-                testTag = option.testTag,
-                onClick = { onIntent(AppearanceInteractionUserIntent.SetThemeMode(option.mode)) },
+                valueRange = DURATION_MIN_MS.toFloat()..DURATION_MAX_MS.toFloat(),
+                colors =
+                    SliderDefaults.colors(
+                        thumbColor = MaterialTheme.colorScheme.primary,
+                        activeTrackColor = MaterialTheme.colorScheme.primary,
+                        inactiveTrackColor = MaterialTheme.colorScheme.surfaceVariant,
+                    ),
+                modifier = Modifier.fillMaxWidth(),
             )
         }
     }
@@ -171,326 +451,289 @@ private fun AdvancedSection(
 ) {
     val descriptor = snapshot.themeDescriptor
     val dynamicSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    Column(verticalArrangement = Arrangement.spacedBy(InkSpacing.X12)) {
-        Text(
-            text = stringResource(R.string.settings_appearance_advanced_title),
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            color = appearanceInk(MaterialTheme.colorScheme),
-        )
-        SettingsSection(stringResource(R.string.settings_appearance_palette_title)) {
-            AdvancedPaletteOption.entries
-                .filter { it.palette != ThemePalette.DYNAMIC || dynamicSupported }
-                .forEach { option ->
-                    ChoiceCard(
+    InkSectionHeader(title = stringResource(R.string.settings_appearance_advanced_title))
+    InkCard(
+        contentPadding = PaddingValues(horizontal = InkSpacing.CardPaddingH, vertical = InkSpacing.CardPaddingV),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(InkSpacing.X10)) {
+            GroupSubLabel(stringResource(R.string.settings_appearance_palette_title))
+            ChoiceChipFlow {
+                AdvancedPaletteOption.entries
+                    .filter { it.palette != ThemePalette.DYNAMIC || dynamicSupported }
+                    .forEach { option ->
+                        ChoicePill(
+                            title = stringResource(option.labelRes),
+                            selected = descriptor.palette == option.palette,
+                            enabled = enabled,
+                            testTag = option.testTag,
+                            onClick = {
+                                onIntent(
+                                    AppearanceInteractionUserIntent.SetThemeDescriptor(
+                                        descriptor.copy(palette = option.palette),
+                                    ),
+                                )
+                            },
+                        )
+                    }
+            }
+
+            InkHairlineDivider()
+
+            GroupSubLabel(stringResource(R.string.settings_appearance_texture_title))
+            ChoiceChipFlow {
+                TextureOption.entries.forEach { option ->
+                    ChoicePill(
                         title = stringResource(option.labelRes),
-                        subtitle = null,
-                        selected = descriptor.palette == option.palette,
+                        selected = descriptor.texture == option.texture,
                         enabled = enabled,
                         testTag = option.testTag,
                         onClick = {
                             onIntent(
                                 AppearanceInteractionUserIntent.SetThemeDescriptor(
-                                    descriptor.copy(palette = option.palette),
+                                    descriptor.copy(texture = option.texture),
                                 ),
                             )
                         },
                     )
                 }
-        }
-        SettingsSection(stringResource(R.string.settings_appearance_texture_title)) {
-            TextureOption.entries.forEach { option ->
-                ChoiceCard(
-                    title = stringResource(option.labelRes),
-                    subtitle = null,
-                    selected = descriptor.texture == option.texture,
-                    enabled = enabled,
-                    testTag = option.testTag,
-                    onClick = {
-                        onIntent(
-                            AppearanceInteractionUserIntent.SetThemeDescriptor(
-                                descriptor.copy(texture = option.texture),
-                            ),
-                        )
-                    },
-                )
             }
-        }
-        SettingsSection(stringResource(R.string.settings_appearance_density_title)) {
-            DensityOption.entries.forEach { option ->
-                ChoiceCard(
-                    title = stringResource(option.labelRes),
-                    subtitle = null,
-                    selected = descriptor.density == option.density,
-                    enabled = enabled,
-                    testTag = option.testTag,
-                    onClick = {
-                        onIntent(
-                            AppearanceInteractionUserIntent.SetThemeDescriptor(
-                                descriptor.copy(density = option.density),
-                            ),
-                        )
-                    },
-                )
+
+            InkHairlineDivider()
+
+            GroupSubLabel(stringResource(R.string.settings_appearance_density_title))
+            ChoiceChipFlow {
+                DensityOption.entries.forEach { option ->
+                    ChoicePill(
+                        title = stringResource(option.labelRes),
+                        selected = descriptor.density == option.density,
+                        enabled = enabled,
+                        testTag = option.testTag,
+                        onClick = {
+                            onIntent(
+                                AppearanceInteractionUserIntent.SetThemeDescriptor(
+                                    descriptor.copy(density = option.density),
+                                ),
+                            )
+                        },
+                    )
+                }
             }
-        }
-        SettingsSection(stringResource(R.string.settings_appearance_font_title)) {
-            FontOption.entries.forEach { option ->
-                ChoiceCard(
-                    title = stringResource(option.labelRes),
-                    subtitle = null,
-                    selected = descriptor.fontFamily == option.fontFamily,
-                    enabled = enabled,
-                    testTag = option.testTag,
-                    onClick = {
-                        onIntent(
-                            AppearanceInteractionUserIntent.SetThemeDescriptor(
-                                descriptor.copy(fontFamily = option.fontFamily),
-                            ),
-                        )
-                    },
-                )
+
+            InkHairlineDivider()
+
+            GroupSubLabel(stringResource(R.string.settings_appearance_font_title))
+            ChoiceChipFlow {
+                FontOption.entries.forEach { option ->
+                    ChoicePill(
+                        title = stringResource(option.labelRes),
+                        selected = descriptor.fontFamily == option.fontFamily,
+                        enabled = enabled,
+                        testTag = option.testTag,
+                        onClick = {
+                            onIntent(
+                                AppearanceInteractionUserIntent.SetThemeDescriptor(
+                                    descriptor.copy(fontFamily = option.fontFamily),
+                                ),
+                            )
+                        },
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun ReadingSection(
-    snapshot: AppearanceInteractionSettingsSnapshot,
-    enabled: Boolean,
-    onIntent: (AppearanceInteractionUserIntent) -> Unit,
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(InkSpacing.X12)) {
-        Text(
-            text = stringResource(R.string.settings_appearance_reading_title),
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            color = appearanceInk(MaterialTheme.colorScheme),
-        )
-        SettingsSection(stringResource(R.string.settings_appearance_reading_font_title)) {
-            ReadingFontOption.entries.forEach { option ->
-                ChoiceCard(
-                    title = stringResource(option.labelRes),
-                    subtitle = null,
-                    selected = snapshot.readingFontScale == option.scale,
-                    enabled = enabled,
-                    testTag = option.testTag,
-                    onClick = {
-                        onIntent(AppearanceInteractionUserIntent.SetReadingFontScale(option.scale))
-                    },
-                )
-            }
-        }
-        SettingsSection(stringResource(R.string.settings_appearance_reading_line_title)) {
-            ReadingLineOption.entries.forEach { option ->
-                ChoiceCard(
-                    title = stringResource(option.labelRes),
-                    subtitle = null,
-                    selected = snapshot.lineHeight == option.lineHeight,
-                    enabled = enabled,
-                    testTag = option.testTag,
-                    onClick = {
-                        onIntent(
-                            AppearanceInteractionUserIntent.SetReadingLineHeight(option.lineHeight),
-                        )
-                    },
-                )
-            }
-        }
-    }
+private fun GroupSubLabel(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
 @Composable
-private fun TagColorSection(snapshot: AppearanceInteractionSettingsSnapshot, enabled: Boolean,
-    onIntent: (AppearanceInteractionUserIntent) -> Unit) {
-    val nextEnabled = !snapshot.tagChipColorful
-    val statusRes = if (snapshot.tagChipColorful) R.string.settings_appearance_enabled
-        else R.string.settings_appearance_disabled
-    val status = stringResource(statusRes)
-    SettingsSection(title = stringResource(R.string.settings_appearance_tag_color_title)) {
-        OnSurfaceFocus {
-            InkCard(
-                onClick = { onIntent(AppearanceInteractionUserIntent.SetTagChipColorful(nextEnabled)) },
-                enabled = enabled,
-                contentDescription = stringResource(R.string.settings_appearance_tag_color_semantics, status),
-                modifier = Modifier.heightIn(min = InkSpacing.TouchTargetMin).semantics { stateDescription = status }
-                    .testTag("settings_appearance_tag_color"),
-            ) {
-                Text(status, color = appearanceInk(MaterialTheme.colorScheme), fontWeight = FontWeight.SemiBold)
-                Text(stringResource(R.string.settings_appearance_tag_color_description),
-                    style = MaterialTheme.typography.bodySmall, color = appearanceInk(MaterialTheme.colorScheme))
-            }
-        }
-    }
-}
-
-@Composable
-private fun ListMarkdownSection(
-    snapshot: AppearanceInteractionSettingsSnapshot,
-    enabled: Boolean,
-    onIntent: (AppearanceInteractionUserIntent) -> Unit,
-) {
-    val nextEnabled = !snapshot.listMarkdownImmediateLoad
-    val statusRes =
-        if (snapshot.listMarkdownImmediateLoad) {
-            R.string.settings_appearance_enabled
-        } else {
-            R.string.settings_appearance_disabled
-        }
-    val status = stringResource(statusRes)
-    SettingsSection(title = stringResource(R.string.settings_appearance_list_md_title)) {
-        OnSurfaceFocus {
-            InkCard(
-                onClick = {
-                    onIntent(AppearanceInteractionUserIntent.SetListMarkdownImmediateLoad(nextEnabled))
-                },
-                enabled = enabled,
-                contentDescription =
-                    stringResource(R.string.settings_appearance_list_md_semantics, status),
-                modifier =
-                    Modifier
-                        .heightIn(min = InkSpacing.TouchTargetMin)
-                        .semantics { stateDescription = status }
-                        .testTag("settings_appearance_list_md"),
-            ) {
-                Text(
-                    status,
-                    color = appearanceInk(MaterialTheme.colorScheme),
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    stringResource(R.string.settings_appearance_list_md_description),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = appearanceInk(MaterialTheme.colorScheme),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun OverlaySection(snapshot: AppearanceInteractionSettingsSnapshot, enabled: Boolean,
-    onIntent: (AppearanceInteractionUserIntent) -> Unit) {
-    val nextEnabled = !snapshot.quickCaptureOverlayEnabled
-    val statusRes = if (snapshot.quickCaptureOverlayEnabled) R.string.settings_appearance_enabled
-        else R.string.settings_appearance_disabled
-    val status = stringResource(statusRes)
-    SettingsSection(title = stringResource(R.string.settings_appearance_overlay_title)) {
-        OnSurfaceFocus {
-            InkCard(
-                onClick = { onIntent(AppearanceInteractionUserIntent.SetQuickCaptureOverlayEnabled(nextEnabled)) },
-                enabled = enabled,
-                contentDescription = stringResource(R.string.settings_appearance_overlay_semantics, status),
-                modifier = Modifier.heightIn(min = InkSpacing.TouchTargetMin).semantics { stateDescription = status }
-                    .testTag("settings_appearance_overlay"),
-            ) {
-                Text(status, color = appearanceInk(MaterialTheme.colorScheme), fontWeight = FontWeight.SemiBold)
-                Text(stringResource(R.string.settings_appearance_overlay_description),
-                    style = MaterialTheme.typography.bodySmall, color = appearanceInk(MaterialTheme.colorScheme))
-            }
-        }
-    }
-}
-
-@Composable
-private fun DurationSection(persistedValue: Int, enabled: Boolean,
-    onIntent: (AppearanceInteractionUserIntent) -> Unit) {
-    var sliderValue by remember(persistedValue) { mutableFloatStateOf(
-        persistedValue.coerceIn(DURATION_MIN_MS, DURATION_MAX_MS).toFloat()) }
-    val value = sliderValue.roundToInt()
-    val valueText = stringResource(R.string.settings_appearance_duration_value, value)
-    val semantics = stringResource(R.string.settings_appearance_duration_semantics, value)
-    val ink = appearanceInk(MaterialTheme.colorScheme)
-    SettingsSection(title = stringResource(R.string.settings_appearance_duration_title)) {
-        Text(valueText, color = ink, style = MaterialTheme.typography.bodyLarge,
-            fontWeight = FontWeight.SemiBold)
-        Box(
-            modifier = Modifier.fillMaxWidth().heightIn(min = InkSpacing.TouchTargetMin)
-                .semantics(mergeDescendants = true) {
-                    contentDescription = semantics
-                    stateDescription = valueText
-                    progressBarRangeInfo = ProgressBarRangeInfo(sliderValue,
-                        DURATION_MIN_MS.toFloat()..DURATION_MAX_MS.toFloat())
-                    if (!enabled) disabled()
-                }.testTag("settings_appearance_duration_slider"),
-            contentAlignment = Alignment.Center,
-        ) {
-            Slider(
-                value = sliderValue,
-                onValueChange = { sliderValue = it.roundToInt().toFloat() },
-                onValueChangeFinished = { if (value != persistedValue) {
-                    onIntent(AppearanceInteractionUserIntent.SetSealStampDurationMs(value))
-                } },
-                enabled = enabled,
-                valueRange = DURATION_MIN_MS.toFloat()..DURATION_MAX_MS.toFloat(),
-                colors = SliderDefaults.colors(thumbColor = ink, activeTrackColor = ink),
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-    }
-}
-
-@Composable
-private fun SettingsSection(title: String, content: @Composable () -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(InkSpacing.X8)) {
-        Text(text = title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+private fun ChoiceChipFlow(content: @Composable () -> Unit) {
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(InkSpacing.X8),
+        verticalArrangement = Arrangement.spacedBy(InkSpacing.X4),
+    ) {
         content()
     }
 }
 
 @Composable
-private fun OnSurfaceFocus(content: @Composable () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    MaterialTheme(colorScheme = colors.copy(primary = appearanceInk(colors)), content = content)
-}
-
-@Composable
-private fun ChoiceCard(
+private fun PresetChoiceCard(
     title: String,
-    subtitle: String?,
+    subtitle: String,
     selected: Boolean,
     enabled: Boolean,
     testTag: String,
     onClick: () -> Unit,
 ) {
-    val selectionRes = if (selected) R.string.settings_appearance_selected
-        else R.string.settings_appearance_not_selected
-    val selectionText = stringResource(selectionRes)
-    val semanticsLabel = if (subtitle.isNullOrBlank()) title else "$title，$subtitle"
-    OnSurfaceFocus {
-        InkCard(
-            onClick = onClick,
-            enabled = enabled,
-            contentDescription = stringResource(
-                R.string.settings_appearance_choice_semantics,
-                semanticsLabel,
-                selectionText,
-            ),
-            modifier = Modifier.heightIn(min = InkSpacing.TouchTargetMin).semantics {
-                this.selected = selected
-                stateDescription = selectionText
-            }.testTag(testTag),
-        ) {
-            Row(
-                Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(text = title, color = appearanceInk(MaterialTheme.colorScheme))
-                    if (!subtitle.isNullOrBlank()) {
-                        Text(
-                            text = subtitle,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = appearanceInk(MaterialTheme.colorScheme),
-                        )
-                    }
+    val selectionText =
+        stringResource(
+            if (selected) R.string.settings_appearance_selected else R.string.settings_appearance_not_selected,
+        )
+    val semanticsLabel = "$title，$subtitle"
+    val interactionSource = remember { MutableInteractionSource() }
+    val focused by interactionSource.collectIsFocusedAsState()
+    val scheme = MaterialTheme.colorScheme
+    val containerColor =
+        if (selected) {
+            scheme.primary.copy(alpha = 0.06f)
+        } else {
+            scheme.surface
+        }
+    val borderColor =
+        when {
+            focused && enabled -> scheme.primary
+            selected -> scheme.primary.copy(alpha = InkBorder.OutlineSelected)
+            else -> scheme.outline.copy(alpha = InkBorder.CardOutlineScroll)
+        }
+
+    Surface(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .minimumInteractiveComponentSize()
+                .heightIn(min = InkSpacing.TouchTargetMin)
+                .clickable(
+                    enabled = enabled,
+                    interactionSource = interactionSource,
+                    indication = null,
+                    role = Role.Button,
+                    onClick = onClick,
+                )
+                .semantics(mergeDescendants = true) {
+                    contentDescription = "$semanticsLabel，$selectionText"
+                    this.selected = selected
+                    stateDescription = selectionText
+                    role = Role.Button
+                    if (!enabled) disabled()
                 }
+                .then(
+                    with(PaperInkFocusIndicator) {
+                        Modifier.paperInkFocusBorder(focused = focused && enabled, shape = InkShape.Card)
+                    },
+                )
+                .testTag(testTag),
+        shape = InkShape.Card,
+        color = containerColor,
+        border = BorderStroke(InkBorder.Hairline, borderColor),
+    ) {
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = InkSpacing.CardPaddingH, vertical = InkSpacing.X12),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    selectionText,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = appearanceInk(MaterialTheme.colorScheme),
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = appearanceInk(scheme),
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = InkSpacing.X2),
                 )
             }
+            if (selected) {
+                Icon(
+                    imageVector = Icons.Filled.Check,
+                    contentDescription = null,
+                    tint = scheme.primary,
+                    modifier = Modifier.size(InkSpacing.X18),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChoicePill(
+    title: String,
+    selected: Boolean,
+    enabled: Boolean,
+    testTag: String,
+    onClick: () -> Unit,
+) {
+    val selectionText =
+        stringResource(
+            if (selected) R.string.settings_appearance_selected else R.string.settings_appearance_not_selected,
+        )
+    val interactionSource = remember { MutableInteractionSource() }
+    val focused by interactionSource.collectIsFocusedAsState()
+    val scheme = MaterialTheme.colorScheme
+    val disabledColors = LocalInkDisabledColors.current
+    val bgColor =
+        when {
+            !enabled -> disabledColors.container
+            selected -> scheme.primary.copy(alpha = InkBorder.ChipFillSelected)
+            else -> scheme.surfaceVariant.copy(alpha = 0.45f)
+        }
+    val fgColor =
+        when {
+            !enabled -> disabledColors.content
+            selected -> scheme.primary
+            else -> appearanceInk(scheme)
+        }
+    val borderColor =
+        when {
+            !enabled -> disabledColors.content
+            selected -> scheme.primary.copy(alpha = InkBorder.OutlineSelected)
+            else -> scheme.outline.copy(alpha = InkBorder.CardOutlineScroll)
+        }
+
+    Box(
+        modifier =
+            Modifier
+                .minimumInteractiveComponentSize()
+                .defaultMinSize(minWidth = InkSpacing.TouchTargetMin, minHeight = InkSpacing.TouchTargetMin)
+                .clickable(
+                    enabled = enabled,
+                    interactionSource = interactionSource,
+                    indication = null,
+                    role = Role.Button,
+                    onClick = onClick,
+                )
+                .semantics(mergeDescendants = true) {
+                    contentDescription = "$title，$selectionText"
+                    this.selected = selected
+                    stateDescription = selectionText
+                    role = Role.Button
+                    if (!enabled) disabled()
+                }
+                .testTag(testTag),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            modifier =
+                Modifier.then(
+                    with(PaperInkFocusIndicator) {
+                        Modifier.paperInkFocusBorder(focused = focused && enabled, shape = InkShape.Chip)
+                    },
+                ),
+            shape = InkShape.Chip,
+            color = bgColor,
+            contentColor = fgColor,
+            border = BorderStroke(InkBorder.Hairline, borderColor),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                modifier = Modifier.padding(horizontal = InkSpacing.ChipPaddingH, vertical = InkSpacing.ChipPaddingV),
+                maxLines = 1,
+            )
         }
     }
 }

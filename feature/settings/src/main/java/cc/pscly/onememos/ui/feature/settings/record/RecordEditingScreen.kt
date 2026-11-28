@@ -52,8 +52,7 @@ import cc.pscly.onememos.domain.settings.SettingsCapabilityError
 import cc.pscly.onememos.feature.settings.R
 import cc.pscly.onememos.ui.component.InkCard
 import cc.pscly.onememos.ui.component.InkLoading
-import cc.pscly.onememos.ui.component.ScrollPaperSurface
-import cc.pscly.onememos.ui.component.SealIconButton
+import cc.pscly.onememos.ui.component.InkSettingsPage
 import cc.pscly.onememos.ui.theme.InkSpacing
 
 @Composable
@@ -76,75 +75,26 @@ fun RecordEditingContent(
     onSubmit: (RecordEditingSettingsCommand) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val scroll = rememberScrollState()
-    BoxWithConstraints(
-        modifier =
-            modifier
-                .fillMaxSize()
-                .testTag("settings_record_root"),
+    InkSettingsPage(
+        title = stringResource(R.string.settings_record_title),
+        onBack = onBack,
+        backContentDescription = stringResource(R.string.settings_record_back),
+        backTestTag = "settings_record_back",
+        modifier = modifier.testTag("settings_record_root"),
     ) {
-        val contentMax = maxWidth.coerceAtMost(InkSpacing.ContentMaxWidth)
-        Box(
-            modifier = Modifier.fillMaxSize(),
-            contentAlignment = Alignment.TopCenter,
-        ) {
-            ScrollPaperSurface(
-                modifier =
-                    Modifier
-                        .widthIn(max = contentMax)
-                        .fillMaxWidth()
-                        .fillMaxSize(),
-                scrollOffsetPx = scroll.value.toFloat(),
-            ) {
-                Column(
-                    modifier =
-                        Modifier
-                            .fillMaxSize()
-                            .verticalScroll(scroll)
-                            .padding(vertical = InkSpacing.X8),
-                    verticalArrangement = Arrangement.spacedBy(InkSpacing.X10),
-                ) {
-                    RecordHeader(onBack = onBack)
-                    uiState.persistentError?.let { error ->
-                        PersistentError(error = error)
-                    }
-                    val snapshot = uiState.snapshot
-                    if (uiState.loading || snapshot == null) {
-                        LoadingContent()
-                    } else {
-                        RecordSettings(
-                            snapshot = snapshot,
-                            writesEnabled = !uiState.isSubmitting,
-                            onSubmit = onSubmit,
-                        )
-                    }
-                }
-            }
+        uiState.persistentError?.let { error ->
+            PersistentError(error = error)
         }
-    }
-}
-
-@Composable
-private fun RecordHeader(onBack: () -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        SealIconButton(
-            icon = Icons.AutoMirrored.Filled.ArrowBack,
-            contentDescription = stringResource(R.string.settings_record_back),
-            modifier = Modifier.testTag("settings_record_back"),
-            onClick = onBack,
-        )
-        Text(
-            text = stringResource(R.string.settings_record_title),
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold,
-            modifier =
-                Modifier
-                    .weight(1f)
-                    .padding(start = InkSpacing.X12),
-        )
+        val snapshot = uiState.snapshot
+        if (uiState.loading || snapshot == null) {
+            LoadingContent()
+        } else {
+            RecordSettings(
+                snapshot = snapshot,
+                writesEnabled = !uiState.isSubmitting,
+                onSubmit = onSubmit,
+            )
+        }
     }
 }
 

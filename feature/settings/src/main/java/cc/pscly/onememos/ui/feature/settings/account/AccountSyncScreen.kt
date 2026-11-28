@@ -2,6 +2,7 @@ package cc.pscly.onememos.ui.feature.settings.account
 
 import android.text.format.DateUtils
 import androidx.annotation.StringRes
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -11,8 +12,10 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -47,7 +50,7 @@ import cc.pscly.onememos.domain.settings.AccountSyncSettingsSnapshot
 import cc.pscly.onememos.domain.settings.SettingsCapabilityError
 import cc.pscly.onememos.feature.settings.R
 import cc.pscly.onememos.ui.component.InkCard
-import cc.pscly.onememos.ui.component.ScrollPaperSurface
+import cc.pscly.onememos.ui.component.InkHairlineDivider
 import cc.pscly.onememos.ui.theme.InkSpacing
 
 @Composable
@@ -168,30 +171,30 @@ internal fun AccountPaperPage(
     content: @Composable () -> Unit,
 ) {
     val scrollState = rememberScrollState()
-    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+    BoxWithConstraints(
+        modifier =
+            modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background),
+    ) {
         val contentMaxWidth = maxWidth.coerceAtMost(InkSpacing.ContentMaxWidth)
         Box(
             modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.TopCenter,
         ) {
-            ScrollPaperSurface(
+            Column(
                 modifier =
                     Modifier
                         .widthIn(max = contentMaxWidth)
                         .fillMaxWidth()
-                        .fillMaxSize(),
-                scrollOffsetPx = scrollState.value.toFloat(),
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .verticalScroll(scrollState)
+                        .padding(horizontal = InkSpacing.X16, vertical = InkSpacing.X12),
+                verticalArrangement = Arrangement.spacedBy(InkSpacing.X12),
             ) {
-                Column(
-                    modifier =
-                        Modifier
-                            .fillMaxSize()
-                            .verticalScroll(scrollState)
-                            .padding(vertical = InkSpacing.X8),
-                    verticalArrangement = Arrangement.spacedBy(InkSpacing.X10),
-                ) {
-                    content()
-                }
+                content()
             }
         }
     }
@@ -203,28 +206,30 @@ internal fun AccountHeader(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        IconButton(
-            onClick = onBack,
-            modifier =
-                Modifier
-                    .sizeIn(minWidth = InkSpacing.TouchTargetMin, minHeight = InkSpacing.TouchTargetMin)
-                    .testTag("settings_account_back"),
+    Column(modifier = modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                contentDescription = stringResource(R.string.settings_account_back),
+            IconButton(
+                onClick = onBack,
+                modifier =
+                    Modifier
+                        .sizeIn(minWidth = InkSpacing.TouchTargetMin, minHeight = InkSpacing.TouchTargetMin)
+                        .testTag("settings_account_back"),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = stringResource(R.string.settings_account_back),
+                )
+            }
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.padding(start = InkSpacing.X6),
             )
         }
-        Text(
-            text = title,
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(start = InkSpacing.X8),
-        )
+        InkHairlineDivider(modifier = Modifier.padding(top = InkSpacing.X4))
     }
 }
 
