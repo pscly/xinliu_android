@@ -93,6 +93,8 @@ import cc.pscly.onememos.ui.feature.quickcapture.draft.QuickCaptureDraftAttachme
 import cc.pscly.onememos.ui.feature.quickcapture.draft.QuickCaptureDraftStore
 import cc.pscly.onememos.ui.feature.quickcapture.draft.prepareMemoAttachmentUris
 import cc.pscly.onememos.ui.component.InkCard
+import cc.pscly.onememos.ui.component.InkDraftBanner
+import cc.pscly.onememos.ui.component.InkHairlineDivider
 import cc.pscly.onememos.ui.component.ScrollTextField
 import cc.pscly.onememos.ui.component.SealButton
 import cc.pscly.onememos.ui.component.SealStampOverlay
@@ -1177,19 +1179,26 @@ private fun QuickCaptureOverlayContent(
                                     QuickCaptureOverlaySource.SCREENSHOT -> "截图记录"
                                     QuickCaptureOverlaySource.NORMAL -> "极速记录"
                                 }
-                            Text(text = title, style = MaterialTheme.typography.titleLarge)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(InkSpacing.X8),
+                            ) {
+                                Text(text = title, style = MaterialTheme.typography.titleLarge)
+                                if (!uiState.editingUuid.isNullOrBlank()) {
+                                    Text(
+                                        text = "续写中",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                            }
 
-                            Text(
-                                text = "点“续写”可编辑上一条，长按“续写”可选择历史。",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.outline,
-                            )
-
-                            if (!uiState.editingUuid.isNullOrBlank()) {
-                                Text(
-                                    text = "续写中：当前保存会覆盖原记录。",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.outline,
+                            // 草稿条置顶于输入框上方：键盘弹出时也能一眼看到怎么恢复或清空。
+                            if (uiState.draftBannerVisible) {
+                                InkDraftBanner(
+                                    onRestoreDraft = onRestoreDraft,
+                                    onClearDraft = onClearDraft,
                                 )
                             }
 
@@ -1255,14 +1264,17 @@ private fun QuickCaptureOverlayContent(
                                     Icon(
                                         imageVector = Icons.Filled.AddPhotoAlternate,
                                         contentDescription = "添加图片",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
 
-                                Text(
-                                    text = if (uiState.attachments.isEmpty()) "未添加图片" else "附件：${uiState.attachments.size} 个",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.outline,
-                                )
+                                if (uiState.attachments.isNotEmpty()) {
+                                    Text(
+                                        text = "${uiState.attachments.size} 附件",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
 
                                 Spacer(modifier = Modifier.weight(1f))
 
@@ -1282,48 +1294,14 @@ private fun QuickCaptureOverlayContent(
                                     color = MaterialTheme.colorScheme.error,
                                 )
                             }
-
-                            if (uiState.draftBannerVisible) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(InkShape.Card)
-                                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                                        .padding(horizontal = InkSpacing.X12, vertical = InkSpacing.X10),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                ) {
-                                    Text(
-                                        text = "有草稿，可恢复",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                    )
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            text = "恢复草稿",
-                                            modifier = Modifier
-                                                .clickable { onRestoreDraft() }
-                                                .padding(horizontal = InkSpacing.X8, vertical = InkSpacing.X4),
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = MaterialTheme.colorScheme.primary,
-                                        )
-                                        Spacer(modifier = Modifier.size(InkSpacing.X4))
-                                        Text(
-                                            text = "清空",
-                                            modifier = Modifier
-                                                .clickable { onClearDraft() }
-                                                .padding(horizontal = InkSpacing.X8, vertical = InkSpacing.X4),
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = MaterialTheme.colorScheme.outline,
-                                        )
-                                    }
-                                }
-                            }
                         }
+
+                        InkHairlineDivider(modifier = Modifier.padding(top = InkSpacing.X6))
 
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = InkSpacing.X10),
+                                .padding(top = InkSpacing.X8),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {

@@ -32,6 +32,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -66,12 +67,16 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cc.pscly.onememos.ui.component.InkCard
+import cc.pscly.onememos.ui.component.InkDraftBanner
+import cc.pscly.onememos.ui.component.InkHairlineDivider
 import cc.pscly.onememos.ui.component.SealButton
 import cc.pscly.onememos.ui.component.SealStampOverlay
 import cc.pscly.onememos.ui.util.LeadingTimeStamp
 import cc.pscly.onememos.ui.util.TimestampMuteTransformation
+import cc.pscly.onememos.ui.theme.InkBorder
 import cc.pscly.onememos.ui.theme.InkShape
 import cc.pscly.onememos.ui.theme.InkSpacing
+import cc.pscly.onememos.ui.theme.LocalReadingConfig
 import cc.pscly.onememos.ui.util.DateTimeFormatter
 import cc.pscly.onememos.ui.util.rememberOneMemosHaptics
 import kotlinx.coroutines.delay
@@ -182,10 +187,16 @@ internal fun QuickCaptureScreen(
                 ) { onClose() },
         )
 
+        Box(
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .imePadding(),
+            contentAlignment = Alignment.Center,
+        ) {
         InkCard(
             modifier = Modifier
-                .align(Alignment.Center)
-                .padding(horizontal = InkSpacing.X16)
+                .padding(horizontal = InkSpacing.X16, vertical = InkSpacing.X16)
                 // 消费卡片区域的点击，避免点到卡片背景也触发关闭
                 .pointerInput(Unit) {
                     detectTapGestures { /* no-op */ }
@@ -195,8 +206,7 @@ internal fun QuickCaptureScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .imePadding(),
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(InkSpacing.X12),
             ) {
                 Row(
@@ -204,17 +214,33 @@ internal fun QuickCaptureScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Text(
-                        text = "极速记录",
-                        style = MaterialTheme.typography.titleLarge,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(InkSpacing.X8),
+                    ) {
+                        Text(
+                            text = "极速记录",
+                            style = MaterialTheme.typography.titleLarge,
+                        )
+                        if (!uiState.editingUuid.isNullOrBlank()) {
+                            Text(
+                                text = "续写中",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
 
                     Box {
                         IconButton(
                             modifier = Modifier.semantics { contentDescription = "更多" },
                             onClick = { showMenu = true },
                         ) {
-                            Icon(imageVector = Icons.Filled.MoreVert, contentDescription = null)
+                            Icon(
+                                imageVector = Icons.Filled.MoreVert,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
 
                         DropdownMenu(
@@ -232,21 +258,17 @@ internal fun QuickCaptureScreen(
                     }
                 }
 
-                Text(
-                    text = "点“续写”可编辑上一条，长按“续写”可选择历史。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.outline,
-                )
-
-                if (!uiState.editingUuid.isNullOrBlank()) {
-                    Text(
-                        text = "续写中：当前保存会覆盖原记录。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.outline,
+                // 草稿条置顶在输入框上方：键盘弹出时也能一眼看到怎么恢复或清空。
+                if (uiState.draftBannerVisible) {
+                    InkDraftBanner(
+                        onRestoreDraft = onRestoreDraft,
+                        onClearDraft = onClearDraft,
                     )
                 }
 
                 // 自动时间戳行在输入框里以浅色半透明显示：看得见，但不与正文抢注意力。
+                val readingConfig = LocalReadingConfig.current
+                val inputStyle = readingConfig.applyTo(MaterialTheme.typography.bodyLarge)
                 val stampMutedColor =
                     MaterialTheme.colorScheme.onSurface.copy(alpha = LeadingTimeStamp.MUTED_ALPHA)
                 val stampTransformation = remember(stampMutedColor) {
@@ -258,6 +280,15 @@ internal fun QuickCaptureScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .focusRequester(focusRequester),
+                    textStyle = inputStyle,
+                    shape = InkShape.Paper,
+                    colors =
+                        OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = InkBorder.CardOutlineScroll),
+                            focusedContainerColor = MaterialTheme.colorScheme.surface,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                        ),
                     // 占位提示：Material3 只在文本为空时渲染，而新建态文本已含自动时间戳
                     // （非空），所以这里要自己判断“正文是否为空”，并把提示下移到时间戳下方，
                     // 否则极速记录页永远不会出现「写点什么…」。
@@ -266,10 +297,12 @@ internal fun QuickCaptureScreen(
                             val skipLines = LeadingTimeStamp.bodyStartLineOffset(uiState.content.text)
                             val placeholderTop =
                                 with(LocalDensity.current) {
-                                    (MaterialTheme.typography.bodyLarge.lineHeight * skipLines).toDp()
+                                    (inputStyle.lineHeight * skipLines).toDp()
                                 }
                             Text(
                                 text = "写点什么…",
+                                style = inputStyle,
+                                color = MaterialTheme.colorScheme.outline,
                                 modifier = Modifier.padding(top = placeholderTop),
                             )
                         }
@@ -297,46 +330,15 @@ internal fun QuickCaptureScreen(
                     }
                 }
 
-                if (uiState.draftBannerVisible) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .semantics { liveRegion = LiveRegionMode.Polite }
-                            .clip(InkShape.Chip)
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .padding(horizontal = InkSpacing.X12, vertical = InkSpacing.X10),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            text = "有草稿，可恢复",
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = "恢复草稿",
-                                modifier = Modifier
-                                    .clickable { onRestoreDraft() }
-                                    .padding(horizontal = InkSpacing.X8, vertical = InkSpacing.X4),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                            Spacer(modifier = Modifier.size(InkSpacing.X4))
-                            Text(
-                                text = "清空",
-                                modifier = Modifier
-                                    .clickable { onClearDraft() }
-                                    .padding(horizontal = InkSpacing.X8, vertical = InkSpacing.X4),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.outline,
-                            )
-                        }
-                    }
+                if (uiState.draftAttachments.isNotEmpty()) {
+                    Text(
+                        text = "草稿含 ${uiState.draftAttachments.size} 个附件",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
 
-                if (uiState.draftAttachments.isNotEmpty()) {
-                    Text("草稿含 ${uiState.draftAttachments.size} 个附件", style = MaterialTheme.typography.bodySmall)
-                }
+                InkHairlineDivider()
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -371,14 +373,16 @@ internal fun QuickCaptureScreen(
                         }
 
                         SealButton(
-                            modifier = Modifier.padding(start = InkSpacing.X10),
+                            modifier = Modifier.padding(start = InkSpacing.X8),
                             text = "盖",
+                            size = InkSpacing.SealIconSize,
                             enabled = !uiState.isSaving,
                             onClick = onSave,
                         )
                     }
                 }
             }
+        }
         }
 
         SealStampOverlay(
