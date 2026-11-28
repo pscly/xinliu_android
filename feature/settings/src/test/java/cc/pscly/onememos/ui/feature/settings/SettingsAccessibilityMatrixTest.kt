@@ -109,26 +109,19 @@ class SettingsAccessibilityMatrixTest {
         )
 
     @Test
-    fun hub_sixRows_order1to6_minTouch48_andStateDescription() {
+    fun hub_sixRows_minTouch48_andStateDescription() {
         setHub(readyHubSnapshot())
 
-        hubRowTags.forEachIndexed { index, tag ->
+        hubRowTags.forEach { tag ->
             val node = composeRule.onNodeWithTag(tag)
             node.performScrollTo()
             composeRule.waitForIdle()
             node.assertIsDisplayed()
             node.assertHeightIsAtLeast(48.dp)
             node.assertWidthIsAtLeast(48.dp)
-            assertEquals(
-                (index + 1).toString(),
-                composeRule.onNodeWithTag("${tag}_index", useUnmergedTree = true).textOrNull(),
-            )
             assertNotNull("Hub 行 $tag 必须有 stateDescription", node.stateDescription())
             assertNotNull("Hub 行 $tag 必须有 contentDescription", node.contentDescription())
         }
-        assertTrue(
-            composeRule.onAllNodesWithText("进入", useUnmergedTree = true).fetchSemanticsNodes().size >= 6,
-        )
         // issue 在 InkCard 合并语义树中；用未合并树断言存在（与 SettingsHubScreenTest 一致）
         composeRule
             .onNodeWithTag("settings_hub_row_account_issue", useUnmergedTree = true)

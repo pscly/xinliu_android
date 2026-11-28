@@ -87,32 +87,25 @@ class SettingsHubScreenTest {
     private val rowTags =
         listOf(
             "settings_hub_row_account",
+            "settings_hub_row_appearance",
             "settings_hub_row_record",
             "settings_hub_row_reminder",
             "settings_hub_row_storage",
-            "settings_hub_row_appearance",
             "settings_hub_row_about",
         )
 
     @Test
-    fun hub_showsSixRowsInOrder_withEnterAndMinHeight48() {
+    fun hub_showsAllSixEntries_withMinHeight48_andNavigates() {
         val opened = mutableListOf<OneMemosNavKey>()
         setHub(readySnapshot) { opened += it }
 
-        rowTags.forEachIndexed { index, tag ->
+        rowTags.forEach { tag ->
             val node = composeRule.onNodeWithTag(tag)
             node.performScrollTo()
             composeRule.waitForIdle()
             node.assertIsDisplayed()
             node.assertHeightIsAtLeast(48.dp)
-            composeRule.onNodeWithTag("${tag}_index", useUnmergedTree = true).assertIsDisplayed()
-            composeRule.onNodeWithTag("${tag}_enter", useUnmergedTree = true).assertIsDisplayed()
-            assertEquals(
-                (index + 1).toString(),
-                composeRule.onNodeWithTag("${tag}_index", useUnmergedTree = true).text(),
-            )
         }
-        // 标题文本在 InkCard merge 后进入 contentDescription；使用未合并语义树断言存在。
         assertTrue(
             composeRule
                 .onAllNodesWithText("账号与同步", useUnmergedTree = true)
@@ -125,9 +118,6 @@ class SettingsHubScreenTest {
                 .fetchSemanticsNodes()
                 .isNotEmpty(),
         )
-        assertTrue(
-            composeRule.onAllNodesWithText("进入", useUnmergedTree = true).fetchSemanticsNodes().size >= 6,
-        )
 
         opened.clear()
         rowTags.forEach { tag ->
@@ -139,14 +129,55 @@ class SettingsHubScreenTest {
         assertEquals(
             listOf(
                 AccountSyncSettingsKey,
+                AppearanceInteractionSettingsKey,
                 RecordEditingSettingsKey,
                 ReminderCalendarSettingsKey,
                 StorageOfflineSettingsKey,
-                AppearanceInteractionSettingsKey,
                 AboutAdvancedSettingsKey,
             ),
             opened,
         )
+    }
+
+    @Test
+    fun quickControls_emitDirectActionsWithoutNavigating() {
+        var selectedMode: cc.pscly.onememos.domain.model.ThemeMode? = null
+        var selectedPreset: cc.pscly.onememos.domain.model.ThemeDescriptor? = null
+        var autoStampToggled: Boolean? = null
+        var overlayToggled: Boolean? = null
+        var syncClicked = false
+
+        composeRule.setContent {
+            OneMemosTheme {
+                SettingsHubContent(
+                    snapshot = readySnapshot,
+                    onOpen = {},
+                    quickControls =
+                        SettingsHubQuickControls(
+                            accountHealth = cc.pscly.onememos.domain.settings.AccountSyncHealth.Healthy(null),
+                            onSelectThemeMode = { selectedMode = it },
+                            onSelectThemeDescriptor = { selectedPreset = it },
+                            onToggleAutoTimestamp = { autoStampToggled = it },
+                            onToggleOverlay = { overlayToggled = it },
+                            onSyncNow = { syncClicked = true },
+                        ),
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("settings_hub_quick_account_action").performClick()
+        composeRule.onNodeWithTag("settings_hub_quick_mode_dark").performScrollTo().performClick()
+        composeRule.onNodeWithTag("settings_hub_quick_preset_qingjian_yuebai").performScrollTo().performClick()
+        composeRule.onNodeWithTag("settings_hub_quick_auto_stamp").performScrollTo().performClick()
+        composeRule.onNodeWithTag("settings_hub_quick_overlay").performScrollTo().performClick()
+
+        assertTrue(syncClicked)
+        assertEquals(cc.pscly.onememos.domain.model.ThemeMode.DARK, selectedMode)
+        assertEquals(cc.pscly.onememos.domain.model.ThemeDescriptor.QINGJIAN_YUEBAI, selectedPreset)
+        assertEquals(false, autoStampToggled)
+        assertEquals(true, overlayToggled)
     }
 
     @Test
@@ -188,16 +219,6 @@ class SettingsHubScreenTest {
             // Robolectric 宿主尺寸固定；超出宿主的中/展开窗口可能被裁切，
             // 因此这里验证完整单列语义树和 720dp 宽度规则，显示性由 360dp 用例覆盖。
             composeRule.onNodeWithTag("settings_hub_list").assertExists()
-            // 六行序号始终存在 → 单列顺序
-            for (i in 1..6) {
-                assertTrue(
-                    "窗口 ${next.width} 应保留序号 $i",
-                    composeRule
-                        .onAllNodesWithText(i.toString(), useUnmergedTree = true)
-                        .fetchSemanticsNodes()
-                        .isNotEmpty(),
-                )
-            }
             rowTags.forEach { tag ->
                 composeRule.onNodeWithTag(tag).assertExists()
             }

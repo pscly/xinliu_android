@@ -98,9 +98,10 @@ class SettingsEntryContributorTest {
     fun source_usesNineHiltViewModelsAndOneStartedCollector() {
         val source = contributorSource()
 
-        assertEquals(9, source.windowed("hiltViewModel<".length).count { it == "hiltViewModel<" })
+        // 9 能力入口 + 设置首页高频直达复用的 3 个能力 ViewModel（外观/记录/账号同步）= 12
+        assertEquals(12, source.windowed("hiltViewModel<".length).count { it == "hiltViewModel<" })
         assertEquals(
-            3,
+            4,
             source.windowed("hiltViewModel<AccountSyncViewModel>()".length)
                 .count { it == "hiltViewModel<AccountSyncViewModel>()" },
         )

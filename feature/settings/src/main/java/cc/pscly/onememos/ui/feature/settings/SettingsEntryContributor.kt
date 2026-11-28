@@ -101,11 +101,28 @@ object SettingsEntryContributor : FeatureEntryContributor {
         return when (key) {
             SettingsHubKey ->
                 NavEntry(key) {
-                    val viewModel = hiltViewModel<SettingsHubViewModel>()
+                    val hubViewModel = hiltViewModel<SettingsHubViewModel>()
+                    val appearanceViewModel = hiltViewModel<AppearanceInteractionViewModel>()
+                    val recordViewModel = hiltViewModel<RecordEditingViewModel>()
+                    val accountViewModel = hiltViewModel<AccountSyncViewModel>()
+                    CollectSettingsOneShotEvents(
+                        events = appearanceViewModel.events,
+                        navigator = navigator,
+                        onPlatformResult = {
+                            appearanceViewModel.onIntent(
+                                AppearanceInteractionUserIntent.ApplyPlatformResult(it),
+                            )
+                        },
+                    )
+                    CollectSettingsOneShotEvents(recordViewModel.events, navigator)
+                    CollectSettingsOneShotEvents(accountViewModel.events, navigator)
                     SettingsHubScreen(
                         onOpen = { target -> navigator.push(target) },
                         onOpenDrawer = host::openDrawer,
-                        viewModel = viewModel,
+                        viewModel = hubViewModel,
+                        appearanceViewModel = appearanceViewModel,
+                        recordViewModel = recordViewModel,
+                        accountViewModel = accountViewModel,
                     )
                 }
             AccountSyncSettingsKey ->
