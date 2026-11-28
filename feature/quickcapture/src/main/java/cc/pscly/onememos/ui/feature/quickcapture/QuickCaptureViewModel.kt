@@ -15,6 +15,8 @@ import cc.pscly.onememos.ui.feature.quickcapture.draft.DraftAutoSaver
 import cc.pscly.onememos.ui.feature.quickcapture.draft.QuickCaptureDraft
 import cc.pscly.onememos.ui.feature.quickcapture.draft.QuickCaptureDraftAttachment
 import cc.pscly.onememos.ui.feature.quickcapture.draft.QuickCaptureDraftStore
+import cc.pscly.onememos.ui.feature.quickcapture.draft.draftAttachmentUri
+import cc.pscly.onememos.ui.feature.quickcapture.draft.prepareMemoAttachmentUris
 import cc.pscly.onememos.ui.util.AutoTagLineHider
 import cc.pscly.onememos.ui.util.LeadingTimeStamp
 import cc.pscly.onememos.ui.util.QuickInsertTimeFormatter
@@ -31,7 +33,6 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 
@@ -56,6 +57,7 @@ data class QuickCaptureUiState(
     val autoAppendLocation: Boolean = true,
     val draftBannerVisible: Boolean = false,
     val draftOverwriteDialogVisible: Boolean = false,
+    val draftAttachments: List<QuickCaptureDraftAttachment> = emptyList(),
     /**
      * 新建时已经展示在输入框里的自动时间戳行（含 `> ` 前缀）。
      *
@@ -220,7 +222,9 @@ class QuickCaptureViewModel @Inject constructor(
         if (state.isSaving) return
 
         // 避免误触“续写”覆盖了当前正在写的内容。
-        if (state.editingUuid.isNullOrBlank() && state.content.text.isNotBlank()) {
+        if (state.editingUuid.isNullOrBlank() &&
+            (!LeadingTimeStamp.bodyIsBlank(state.content.text) || state.draftAttachments.isNotEmpty())
+        ) {
             _uiState.update { it.copy(error = "当前已有内容，先点“盖”保存或“取消”退出。") }
             return
         }
@@ -268,7 +272,7 @@ class QuickCaptureViewModel @Inject constructor(
 
         if (uuid.isNullOrBlank()) {
             // 只有自动时间戳 = 没写正文：直接关闭，避免生成“只有时间戳”的空笔记。
-            if (LeadingTimeStamp.bodyIsBlank(visible)) {
+            if (LeadingTimeStamp.bodyIsBlank(visible) && state.draftAttachments.isEmpty()) {
                 // 空内容直接关闭，避免误触后还要手动返回
                 _events.tryEmit(QuickCaptureEvent.Saved)
                 return
@@ -308,9 +312,10 @@ class QuickCaptureViewModel @Inject constructor(
                         }
                     val location =
                         if (state.autoAppendLocation) locationProvider.latestOrNull() else null
+                    val attachmentUris = state.draftAttachments.map { draftAttachmentUri(appContext.filesDir, it) }
                     memoRepository.createLocalMemo(
                         content = contentToSave,
-                        resourceUris = emptyList(),
+                        resourceUris = prepareMemoAttachmentUris(appContext.filesDir, attachmentUris),
                         location = location,
                     )
                     if (isDraftEnabled(state)) {
@@ -346,28 +351,31 @@ class QuickCaptureViewModel @Inject constructor(
 
     fun restoreDraft() {
         val state = _uiState.value
-        if (!isDraftEnabled(state)) return
+        if (!isDraftEnabled(state) || state.isSaving || !state.draftBannerVisible) return
 
         viewModelScope.launch {
             val draft = runCatching { draftStore.loadDraft() }.getOrNull()
             if (draft == null) {
-                refreshDraftBannerOnStart()
+                _uiState.update { it.copy(error = "草稿暂时无法读取，可重试或清空草稿") }
                 return@launch
             }
 
+            if (!isDraftEnabled(_uiState.value) || !_uiState.value.draftBannerVisible) return@launch
             val text = draft.text
+            pendingOverwriteContent = null
+            draftAutoSaver.seedSaved(text, draft.attachments)
             draftWriteEnabled.set(true)
             _uiState.update {
                 it.copy(
                     content = TextFieldValue(text = text, selection = TextRange(text.length)),
                     draftBannerVisible = false,
                     draftOverwriteDialogVisible = false,
+                    draftAttachments = draft.attachments,
                     error = null,
                     // 草稿内容替换了输入框：清掉“已播种”标记，保存时按“已有时间戳不重复添加”处理。
                     autoStampLine = null,
                 )
             }
-            draftAutoSaver.onTextChanged(text)
         }
     }
 
@@ -376,10 +384,9 @@ class QuickCaptureViewModel @Inject constructor(
         if (!isDraftEnabled(state)) return
 
         viewModelScope.launch {
-            runCatching { draftStore.clearDraft() }
+            draftAutoSaver.clearSavedDraft { draftStore.clearDraft() }
             draftWriteEnabled.set(true)
-            _uiState.update { it.copy(draftBannerVisible = false, draftOverwriteDialogVisible = false) }
-            draftAutoSaver.onTextChanged("")
+            _uiState.update { it.copy(draftBannerVisible = false, draftOverwriteDialogVisible = false, draftAttachments = emptyList()) }
         }
     }
 
@@ -425,8 +432,7 @@ class QuickCaptureViewModel @Inject constructor(
             return
         }
 
-        val dir = File(appContext.noBackupFilesDir, "quick_capture_draft")
-        val exists = File(dir, "draft.json").isFile || File(dir, "draft.json.bak").isFile
+        val exists = draftStore.hasDraftFile()
         draftWriteEnabled.set(!exists)
         _uiState.update { it.copy(draftBannerVisible = exists, draftOverwriteDialogVisible = false) }
     }
@@ -435,7 +441,7 @@ class QuickCaptureViewModel @Inject constructor(
         pendingOverwriteContent = null
         draftWriteEnabled.set(true)
         draftAutoSaver.cancel()
-        _uiState.update { it.copy(draftBannerVisible = false, draftOverwriteDialogVisible = false) }
+        _uiState.update { it.copy(draftBannerVisible = false, draftOverwriteDialogVisible = false, draftAttachments = emptyList()) }
     }
 
     private fun isDraftEnabled(state: QuickCaptureUiState): Boolean = state.editingUuid.isNullOrBlank()
@@ -468,7 +474,7 @@ class QuickCaptureViewModel @Inject constructor(
         if (!draftWriteEnabled.get()) return
 
         if (text.isBlank() && attachments.isEmpty()) {
-            runCatching { draftStore.clearDraft() }
+            draftStore.clearPersistedDraft()
             _uiState.update { it.copy(draftBannerVisible = false) }
             return
         }
@@ -484,10 +490,9 @@ class QuickCaptureViewModel @Inject constructor(
     }
 
     private suspend fun clearDraftAfterLocalMemoSaved() {
-        runCatching { draftStore.clearDraft() }
+        draftAutoSaver.clearSavedDraft { draftStore.clearDraft() }
         draftWriteEnabled.set(true)
-        _uiState.update { it.copy(draftBannerVisible = false) }
-        draftAutoSaver.onTextChanged("")
+        _uiState.update { it.copy(draftBannerVisible = false, draftAttachments = emptyList()) }
     }
 
     private fun Memo.toHistoryItem(): QuickCaptureHistoryItem {

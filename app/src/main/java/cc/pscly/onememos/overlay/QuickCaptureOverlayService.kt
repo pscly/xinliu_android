@@ -40,12 +40,10 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.CompositionLocalProvider
@@ -73,6 +71,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -92,6 +91,7 @@ import cc.pscly.onememos.ui.feature.quickcapture.draft.DraftAutoSaver
 import cc.pscly.onememos.ui.feature.quickcapture.draft.QuickCaptureDraft
 import cc.pscly.onememos.ui.feature.quickcapture.draft.QuickCaptureDraftAttachment
 import cc.pscly.onememos.ui.feature.quickcapture.draft.QuickCaptureDraftStore
+import cc.pscly.onememos.ui.feature.quickcapture.draft.prepareMemoAttachmentUris
 import cc.pscly.onememos.ui.component.InkCard
 import cc.pscly.onememos.ui.component.ScrollTextField
 import cc.pscly.onememos.ui.component.SealButton
@@ -216,7 +216,7 @@ class QuickCaptureOverlayService : Service() {
         )
     }
 
-    private var draftWriteEnabled: Boolean = true
+    @Volatile private var draftWriteEnabled: Boolean = true
     private var pendingOverwriteContent: TextFieldValue? = null
     private var pendingOverwriteAttachmentUris: List<String> = emptyList()
     private var pendingOverwriteReplaceAttachments: Boolean = false
@@ -649,18 +649,19 @@ class QuickCaptureOverlayService : Service() {
                             if (state.autoAppendLocation) locationProvider.latestOrNull() else null
                         memoRepository.createLocalMemo(
                             content = contentToSave,
-                            resourceUris = localUris,
+                            resourceUris = prepareMemoAttachmentUris(filesDir, localUris),
                             location = location,
                         )
                     } else {
                         if (state.attachmentsEditable) {
+                            val storedUris = localUris.zip(prepareMemoAttachmentUris(filesDir, localUris)).toMap()
                             memoRepository.updateMemoDraft(
                                 uuid = uuid,
                                 content = content,
                                 attachments =
                                     attachments.map { a ->
                                         MemoAttachmentDraft(
-                                            localUri = a.localUri,
+                                            localUri = a.localUri?.let(storedUris::getValue),
                                             remoteName = a.remoteName,
                                             filename = a.filename,
                                             mimeType = a.mimeType,
@@ -754,8 +755,7 @@ class QuickCaptureOverlayService : Service() {
             return
         }
 
-        val dir = File(noBackupFilesDir, "quick_capture_draft")
-        val exists = File(dir, "draft.json").isFile || File(dir, "draft.json.bak").isFile
+        val exists = draftStore.hasDraftFile()
         draftWriteEnabled = !exists
         _uiState.update { it.copy(draftBannerVisible = exists, draftOverwriteDialogVisible = false) }
     }
@@ -852,8 +852,7 @@ class QuickCaptureOverlayService : Service() {
                 )
             }
 
-            draftAutoSaver.onTextChanged(text)
-            draftAutoSaver.onAttachmentsChanged(attachments.toDraftAttachments())
+            draftAutoSaver.seedSaved(text, attachments.toDraftAttachments())
         }
     }
 
@@ -862,12 +861,12 @@ class QuickCaptureOverlayService : Service() {
         if (!isDraftEnabled(state)) return
 
         serviceScope.launch {
-            runCatching { draftStore.clearDraft() }
+            runCatching { draftAutoSaver.clearSavedDraft { draftStore.clearDraft() } }.onFailure {
+                _uiState.update { state -> state.copy(error = it.message?.take(200) ?: "清空草稿失败") }
+                return@launch
+            }
             draftWriteEnabled = true
             _uiState.update { it.copy(draftBannerVisible = false, draftOverwriteDialogVisible = false) }
-
-            draftAutoSaver.onTextChanged("")
-            draftAutoSaver.onAttachmentsChanged(emptyList())
         }
     }
 
@@ -944,7 +943,7 @@ class QuickCaptureOverlayService : Service() {
         if (!draftWriteEnabled) return
 
         if (text.isBlank() && attachments.isEmpty()) {
-            runCatching { draftStore.clearDraft() }
+            draftStore.clearPersistedDraft()
             _uiState.update { it.copy(draftBannerVisible = false) }
             return
         }
@@ -960,12 +959,9 @@ class QuickCaptureOverlayService : Service() {
     }
 
     private suspend fun clearDraftAfterLocalMemoSaved() {
-        runCatching { draftStore.clearDraft() }
+        runCatching { draftAutoSaver.clearSavedDraft { draftStore.clearDraft() } }
         draftWriteEnabled = true
         _uiState.update { it.copy(draftBannerVisible = false) }
-
-        draftAutoSaver.onTextChanged("")
-        draftAutoSaver.onAttachmentsChanged(emptyList())
     }
 
     internal fun debugUiState(): QuickCaptureOverlayUiState = _uiState.value
@@ -1105,11 +1101,6 @@ private fun QuickCaptureOverlayContent(
         }
     }
 
-    LaunchedEffect(Unit) {
-        focusRequester.requestFocus()
-        keyboardController?.show()
-    }
-
     LaunchedEffect(showHistory) {
         if (showHistory) {
             onRefreshHistory(20)
@@ -1217,6 +1208,10 @@ private fun QuickCaptureOverlayContent(
                                 focusRequester = focusRequester,
                                 fillMaxSize = false,
                             )
+                            // 输入框在几何条件满足后才挂载，首次显示时再申请焦点。
+                            LaunchedEffect(focusRequester) {
+                                if (focusRequester.requestFocus()) keyboardController?.show()
+                            }
 
                             if (uiState.attachments.isNotEmpty()) {
                                 LazyRow(
@@ -1366,7 +1361,7 @@ private fun QuickCaptureOverlayContent(
             )
 
             if (showHistory) {
-                QuickCaptureHistoryBottomSheet(
+                QuickCaptureHistoryDialog(
                     items = uiState.history,
                     onSelect = { uuid ->
                         onLoadForEdit(uuid)
@@ -1379,6 +1374,7 @@ private fun QuickCaptureOverlayContent(
             if (uiState.draftOverwriteDialogVisible) {
                 AlertDialog(
                     onDismissRequest = onDismissOverwrite,
+                    properties = overlayDialogProperties,
                     confirmButton = {
                         TextButton(onClick = onConfirmOverwrite) { Text(text = "覆盖") }
                     },
@@ -1532,60 +1528,43 @@ private fun OverlayTextToolbarRow(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+// Service 没有 Activity 的窗口令牌；对话框沿用已经授权的悬浮窗类型。
+private val overlayDialogProperties = DialogProperties(windowType = LayoutParams.TYPE_APPLICATION_OVERLAY)
+
 @Composable
-private fun QuickCaptureHistoryBottomSheet(
+private fun QuickCaptureHistoryDialog(
     items: List<QuickCaptureOverlayHistoryItem>,
     onSelect: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    ModalBottomSheet(
+    AlertDialog(
         onDismissRequest = onDismiss,
-    ) {
-        Text(
-            modifier = Modifier.padding(horizontal = InkSpacing.SheetMarginH),
-            text = "续写",
-            style = MaterialTheme.typography.titleLarge,
-        )
-
-        Spacer(modifier = Modifier.height(InkSpacing.X12))
-
-        if (items.isEmpty()) {
-            Text(
-                modifier = Modifier.padding(horizontal = InkSpacing.SheetMarginH, vertical = InkSpacing.X8),
-                text = "还没有可续写的记录。",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.outline,
-            )
-        } else {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = InkSpacing.SheetMarginH),
-                verticalArrangement = Arrangement.spacedBy(InkSpacing.X10),
-            ) {
-                items(items, key = { it.uuid }) { item ->
-                    InkCard(
-                        onClick = { onSelect(item.uuid) },
-                        onLongClick = null,
-                    ) {
-                        Text(
-                            text = item.preview,
-                            style = MaterialTheme.typography.bodyLarge,
-                        )
-                        Text(
-                            modifier = Modifier.padding(top = InkSpacing.X6),
-                            text = DateTimeFormatter.formatYmdHm(item.updatedAt),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.outline,
-                        )
+        properties = overlayDialogProperties,
+        title = { Text("续写") },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
+        text = {
+            if (items.isEmpty()) {
+                Text("还没有可续写的记录。")
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(InkSpacing.X10),
+                ) {
+                    items(items, key = { it.uuid }) { item ->
+                        InkCard(onClick = { onSelect(item.uuid) }) {
+                            Text(item.preview, style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                modifier = Modifier.padding(top = InkSpacing.X6),
+                                text = DateTimeFormatter.formatYmdHm(item.updatedAt),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.outline,
+                            )
+                        }
                     }
                 }
             }
-        }
-
-        Spacer(modifier = Modifier.height(InkSpacing.X16))
-    }
+        },
+    )
 }
 
 @Composable

@@ -334,6 +334,10 @@ internal fun QuickCaptureScreen(
                     }
                 }
 
+                if (uiState.draftAttachments.isNotEmpty()) {
+                    Text("草稿含 ${uiState.draftAttachments.size} 个附件", style = MaterialTheme.typography.bodySmall)
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,

@@ -10,6 +10,7 @@ import cc.pscly.onememos.domain.model.MemoAttachmentDraft
 import cc.pscly.onememos.domain.repository.MemoRepository
 import cc.pscly.onememos.domain.repository.SettingsRepository
 import cc.pscly.onememos.ui.feature.quickcapture.draft.QuickCaptureDraft
+import cc.pscly.onememos.ui.feature.quickcapture.draft.QuickCaptureDraftAttachment
 import cc.pscly.onememos.ui.feature.quickcapture.draft.QuickCaptureDraftStore
 import cc.pscly.onememos.ui.util.LeadingTimeStamp
 import kotlinx.coroutines.Dispatchers
@@ -32,6 +33,7 @@ import org.junit.runner.RunWith
 import org.junit.runner.Description
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
@@ -53,6 +55,36 @@ class QuickCaptureDraftViewModelTest {
     }
 
     @Test
+    fun editPrevious_ignoresTheSeededTimestampButProtectsTypedText() {
+        val vm = newViewModel(FakeMemoRepository(), FakeSettingsRepository(flowOf(AppSettings())))
+        assertTrue(vm.uiState.value.autoStampLine != null)
+        vm.editPrevious()
+        assertEquals("暂无可续写记录", vm.uiState.value.error)
+
+        vm.updateContent(TextFieldValue("刚写的正文"))
+        vm.editPrevious()
+        assertEquals("刚写的正文", vm.uiState.value.content.text)
+        assertEquals("当前已有内容，先点“盖”保存或“取消”退出。", vm.uiState.value.error)
+    }
+
+    @Test
+    fun interruptedWrite_canRestoreDraftWithoutBeingOverwrittenByFirstKeystroke() =
+        runBlocking {
+            val store = QuickCaptureDraftStore(context)
+            store.clearDraft()
+            store.saveDraft(QuickCaptureDraft(1, 1L, "上次的草稿", emptyList()))
+            val dir = File(context.noBackupFilesDir, "quick_capture_draft")
+            assertTrue(File(dir, "draft.json").renameTo(File(dir, "draft.json.tmp")))
+
+            val vm = newViewModel(FakeMemoRepository(), FakeSettingsRepository(flowOf(AppSettings())))
+            vm.updateContent(TextFieldValue("另一条记录"))
+            assertTrue(vm.uiState.value.draftOverwriteDialogVisible)
+            vm.dismissOverwriteDialog()
+            vm.restoreDraft()
+            await { vm.uiState.value.content.text == "上次的草稿" }
+        }
+
+    @Test
     fun init_draftExists_bannerVisible() =
         runBlocking {
             val store = QuickCaptureDraftStore(context)
@@ -63,6 +95,28 @@ class QuickCaptureDraftViewModelTest {
 
             assertTrue(vm.uiState.value.draftBannerVisible)
             assertFalse(vm.uiState.value.draftOverwriteDialogVisible)
+        }
+
+    @Test
+    fun restoreImageOnlyDraft_saveKeepsTheFileAfterDraftCleanup() =
+        runBlocking {
+            val store = QuickCaptureDraftStore(context)
+            store.clearDraft()
+            val image = File(context.filesDir, "quick_capture_draft_attachments/sample.jpg")
+            image.parentFile!!.mkdirs()
+            image.writeText("测试附件")
+            store.saveDraft(QuickCaptureDraft(1, 1, "", listOf(QuickCaptureDraftAttachment(image.name))))
+
+            val repo = FakeMemoRepository()
+            val vm = newViewModel(repo, FakeSettingsRepository(flowOf(AppSettings())))
+            vm.restoreDraft()
+            await { !vm.uiState.value.draftBannerVisible }
+            vm.save()
+            await { repo.createdUris.isNotEmpty() }
+            await { store.loadDraft() == null }
+            val stored = File(java.net.URI(repo.createdUris.single()))
+            assertFalse(image.exists())
+            assertEquals("测试附件", stored.readText())
         }
 
     @Test
@@ -262,6 +316,7 @@ class QuickCaptureDraftViewModelTest {
     private class FakeMemoRepository : MemoRepository {
         var shouldCreateFail: Boolean = false
         var createLocalMemoCalls: Int = 0
+        var createdUris: List<String> = emptyList()
 
         override fun observeMemos(): Flow<List<Memo>> = flowOf(emptyList())
         override fun observeArchivedMemos(): Flow<List<Memo>> = flowOf(emptyList())
@@ -278,6 +333,7 @@ override suspend fun listRecentEditedActiveMemos(limit: Int): List<Memo> = empty
         override suspend fun createLocalMemo(content: String, resourceUris: List<String>): String {
             createLocalMemoCalls += 1
             if (shouldCreateFail) throw IllegalStateException("boom")
+            createdUris = resourceUris
             return "new_uuid"
         }
 

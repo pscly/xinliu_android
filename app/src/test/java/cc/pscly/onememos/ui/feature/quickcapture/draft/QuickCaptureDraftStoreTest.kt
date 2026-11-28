@@ -20,10 +20,42 @@ import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowContentResolver
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
 class QuickCaptureDraftStoreTest {
+    @Test
+    fun concurrentWindowsCannotWriteTheSameTemporaryFileTogether() =
+        runBlocking {
+            val context: Context = ApplicationProvider.getApplicationContext()
+            val firstStarted = CountDownLatch(1)
+            val finishFirst = CountDownLatch(1)
+            val secondStarted = CountDownLatch(1)
+            val first = QuickCaptureDraftStore(context, atomicWriter = DraftAtomicWriter { target, bytes ->
+                firstStarted.countDown()
+                check(finishFirst.await(5, TimeUnit.SECONDS))
+                target.writeBytes(bytes)
+            })
+            val second = QuickCaptureDraftStore(context, atomicWriter = DraftAtomicWriter { target, bytes ->
+                secondStarted.countDown()
+                target.writeBytes(bytes)
+            })
+            first.clearDraft()
+            val old = async(Dispatchers.IO) { first.saveDraft(QuickCaptureDraft(1, 1, "旧", emptyList())) }
+            assertTrue(firstStarted.await(5, TimeUnit.SECONDS))
+            val latest = async(Dispatchers.IO) { second.saveDraft(QuickCaptureDraft(1, 2, "新", emptyList())) }
+            try {
+                assertTrue("不同窗口共用同一个草稿文件，需要串行写入", !secondStarted.await(300, TimeUnit.MILLISECONDS))
+            } finally {
+                finishFirst.countDown()
+            }
+            old.await()
+            latest.await()
+            assertEquals("新", second.loadDraft()?.text)
+        }
+
     @Test
     fun saveDraft_atomicWriterThrows_oldDraftStillLoadable() =
         runBlocking {
@@ -55,6 +87,25 @@ class QuickCaptureDraftStoreTest {
             assertEquals("old", loaded!!.text)
             val tmpFile = File(File(context.noBackupFilesDir, "quick_capture_draft"), "draft.json.tmp")
             assertTrue(tmpFile.exists())
+        }
+
+    @Test
+    fun loadDraft_keepsTheOnlyBackupWhenMigrationCannotWrite() =
+        runBlocking {
+            val context: Context = ApplicationProvider.getApplicationContext()
+            val store = QuickCaptureDraftStore(context)
+            store.clearDraft()
+            store.saveDraft(QuickCaptureDraft(1, 1L, "还在写的草稿", emptyList()))
+            val dir = File(context.noBackupFilesDir, "quick_capture_draft")
+            val backup = File(dir, "draft.json.bak")
+            assertTrue(File(dir, "draft.json").renameTo(backup))
+            val failingStore = QuickCaptureDraftStore(context, atomicWriter = DraftAtomicWriter { _, _ ->
+                throw java.io.IOException("模拟迁移写入失败")
+            })
+
+            assertEquals("还在写的草稿", failingStore.loadDraft()?.text)
+            assertTrue(backup.isFile)
+            assertEquals("还在写的草稿", store.loadDraft()?.text)
         }
 
     @Test
@@ -149,6 +200,46 @@ class QuickCaptureDraftStoreTest {
             assertTrue(keepFile.exists())
             assertTrue(!orphanFile.exists())
         }
+
+    @Test
+    fun textSnapshotKeepsNewlyImportedAttachment() = checkImportDuringSnapshot { store, _, old ->
+        store.saveDraft(old.copy(text = "后到的文本快照"))
+    }
+
+    @Test
+    fun emptySnapshotKeepsNewlyImportedAttachment() = checkImportDuringSnapshot { store, _, _ ->
+        store.clearPersistedDraft()
+        assertNull(store.loadDraft())
+    }
+
+    @Test
+    fun backupRecoveryKeepsNewlyImportedAttachment() = checkImportDuringSnapshot { store, context, old ->
+        val dir = File(context.noBackupFilesDir, "quick_capture_draft")
+        assertTrue(File(dir, "draft.json").renameTo(File(dir, "draft.json.bak")))
+        assertEquals(old, store.loadDraft())
+    }
+
+    private fun checkImportDuringSnapshot(
+        interveningWrite: suspend (QuickCaptureDraftStore, Context, QuickCaptureDraft) -> Unit,
+    ) = runBlocking {
+        val context: Context = ApplicationProvider.getApplicationContext()
+        val store = QuickCaptureDraftStore(context)
+        store.clearDraft()
+        val draftDir = File(context.filesDir, "quick_capture_draft_attachments").apply { mkdirs() }
+        val oldFile = File(draftDir, "previous.png").apply { writeText("旧图") }
+        val old = QuickCaptureDraft(1, 1L, "旧正文", listOf(QuickCaptureDraftAttachment(oldFile.name)))
+        store.saveDraft(old)
+        val incoming = File(context.cacheDir, "incoming.png").apply { writeText("图片内容") }
+        val attachment = store.copyInAttachment(Uri.fromFile(incoming))
+
+        interveningWrite(store, context, old)
+        val updated = old.copy(attachments = listOf(attachment))
+        store.saveDraft(updated)
+
+        assertEquals(updated, store.loadDraft())
+        assertEquals("图片内容", File(draftDir, attachment.fileName).readText())
+        assertTrue("已从清单移除的旧附件应清理", !oldFile.exists())
+    }
 
     @Test
     fun clearDraft_deletesJsonAndAttachmentsDir() =

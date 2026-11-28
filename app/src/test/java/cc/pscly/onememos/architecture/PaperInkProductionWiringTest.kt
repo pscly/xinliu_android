@@ -12,7 +12,7 @@ import java.io.File
  * 扫描根：app 的 main、每个 feature 的 main、core designsystem 的 main。
  * 排除 build 与 test 或 androidTest。
  * 词法清洗后禁止 raw TopAppBar、SnackbarHost、ModalBottomSheet 调用。
- * 豁免 PaperInkComponents（三模式）与 QuickCaptureOverlayService（仅 ModalBottomSheet）。
+ * 仅豁免实现三种包装组件的 PaperInkComponents。
  * 目标 wrapper 计数：8 TopAppBar、5 BottomSheet、1 SnackbarHost。
  */
 class PaperInkProductionWiringTest {
@@ -22,8 +22,6 @@ class PaperInkProductionWiringTest {
 
         private val paperInkComponentsRel =
             "core/designsystem/src/main/java/cc/pscly/onememos/ui/theme/PaperInkComponents.kt"
-        private val overlayRel =
-            "app/src/main/java/cc/pscly/onememos/overlay/QuickCaptureOverlayService.kt"
 
         private val topAppBarRx = Regex("\\bTopAppBar\\s*\\(")
         private val snackbarHostRx = Regex("\\bSnackbarHost\\s*\\(")
@@ -220,8 +218,6 @@ class PaperInkProductionWiringTest {
             if (rel != paperInkComponentsRel) {
                 topLines.forEach { topOffenders += "$rel:$it" }
                 snackLines.forEach { snackOffenders += "$rel:$it" }
-            }
-            if (rel != paperInkComponentsRel && rel != overlayRel) {
                 sheetLines.forEach { sheetOffenders += "$rel:$it" }
             }
         }
@@ -229,7 +225,7 @@ class PaperInkProductionWiringTest {
         assertTrue("生产代码不得有 raw TopAppBar，发现: $topOffenders", topOffenders.isEmpty())
         assertTrue("生产代码不得有 raw SnackbarHost，发现: $snackOffenders", snackOffenders.isEmpty())
         assertTrue(
-            "生产代码不得有 raw ModalBottomSheet（除 overlay 豁免），发现: $sheetOffenders",
+            "生产代码不得有 raw ModalBottomSheet，发现: $sheetOffenders",
             sheetOffenders.isEmpty(),
         )
     }
@@ -267,14 +263,8 @@ class PaperInkProductionWiringTest {
     }
 
     @Test
-    fun exemptions_areExactlyPaperInkComponentsAndOverlaySheet() {
+    fun onlyDesignSystemWrappersUseRawComponents() {
         assertTrue(projectDir.resolve(paperInkComponentsRel).isFile)
-        assertTrue(projectDir.resolve(overlayRel).isFile)
-        val overlayCleaned = stripKotlinNoise(projectDir.resolve(overlayRel).readText())
-        assertTrue(
-            "overlay 仍应保留 raw ModalBottomSheet 作为基线豁免",
-            bottomSheetRx.containsMatchIn(overlayCleaned),
-        )
         val paperCleaned = stripKotlinNoise(projectDir.resolve(paperInkComponentsRel).readText())
         assertTrue(topAppBarRx.containsMatchIn(paperCleaned))
         assertTrue(snackbarHostRx.containsMatchIn(paperCleaned))

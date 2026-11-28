@@ -26,8 +26,6 @@ class QuickCaptureDraftStore(
         defaultAtomicWrite(target = target, bytes = bytes)
     },
 ) {
-    private val mutex = Mutex()
-
     private val draftDir: File = File(context.noBackupFilesDir, DRAFT_DIR_NAME)
     private val draftFile: File = File(draftDir, DRAFT_FILE_NAME)
     private val draftTmpFile: File = File(draftDir, "$DRAFT_FILE_NAME.tmp")
@@ -35,27 +33,32 @@ class QuickCaptureDraftStore(
     private val draftLegacyBakFile: File = File(draftDir, "$DRAFT_FILE_NAME.bak")
     private val attachmentsDir: File = File(context.filesDir, ATTACHMENTS_DIR_NAME)
 
+    private val draftFiles = listOf(draftFile, draftTmpFile, draftLegacyBakFile)
+
+    /** 打开记录窗口时同时保护上次被中断的写入和旧版备份。 */
+    fun hasDraftFile(): Boolean = draftFile.isFile || draftTmpFile.isFile || draftLegacyBakFile.isFile
+
     suspend fun loadDraft(): QuickCaptureDraft? =
         withContext(ioDispatcher) {
             // 避免“主线程持锁 + withContext(IO)”导致的恢复/释放锁依赖主线程，从而在 runBlocking 场景死锁。
             mutex.withLock {
                 // 读取顺序：draft.json -> draft.json.tmp（上次写入中断残留）-> draft.json.bak（旧 AtomicFile 备份）
-                val candidates = listOf(draftFile, draftTmpFile, draftLegacyBakFile)
-                for (f in candidates) {
-                    val raw = runCatching { f.readText(Charsets.UTF_8) }.getOrNull()?.trim().orEmpty()
-                    if (raw.isBlank()) continue
-
-                    val draft = runCatching { decodeDraft(json = raw) }.getOrNull() ?: continue
+                for (f in draftFiles) {
+                    val (raw, draft) = readDraftFile(f) ?: continue
 
                     // 若从 tmp/bak 恢复，顺手迁移到正式 draft.json，避免后续 banner/恢复逻辑出现“文件存在但不可读”。
                     if (f != draftFile) {
-                        runCatching {
-                            draftDir.mkdirs()
-                            atomicWriter.write(target = draftFile, bytes = raw.toByteArray(Charsets.UTF_8))
+                        val migrated = runCatching {
+                            if (f == draftTmpFile) {
+                                replaceFile(draftTmpFile, draftFile)
+                            } else {
+                                atomicWriter.write(target = draftFile, bytes = raw.toByteArray(Charsets.UTF_8))
+                            }
+                        }.isSuccess
+                        if (migrated) {
+                            draftTmpFile.delete()
+                            draftLegacyBakFile.delete()
                         }
-                        runCatching { draftTmpFile.delete() }
-                        runCatching { draftLegacyBakFile.delete() }
-                        cleanupOrphanAttachments(keep = draft.attachments)
                     }
                     return@withLock draft
                 }
@@ -69,6 +72,7 @@ class QuickCaptureDraftStore(
                 draftDir.mkdirs()
                 attachmentsDir.mkdirs()
 
+                val previous = persistedAttachments()
                 val normalized =
                     draft.copy(
                         schemaVersion = SCHEMA_VERSION,
@@ -82,7 +86,18 @@ class QuickCaptureDraftStore(
                 runCatching { draftTmpFile.delete() }
                 runCatching { draftLegacyBakFile.delete() }
 
-                cleanupOrphanAttachments(keep = normalized.attachments)
+                removeReplacedAttachments(previous, normalized.attachments)
+            }
+        }
+    }
+
+    /** 空文本的自动保存只处理上一份草稿，保留正在导入、尚未写入清单的附件。 */
+    suspend fun clearPersistedDraft() {
+        withContext(ioDispatcher) {
+            mutex.withLock {
+                val previous = persistedAttachments()
+                for (file in draftFiles.asReversed()) Files.deleteIfExists(file.toPath())
+                removeReplacedAttachments(previous, emptyList())
             }
         }
     }
@@ -159,12 +174,28 @@ class QuickCaptureDraftStore(
             }
         }
 
-    private fun cleanupOrphanAttachments(keep: List<QuickCaptureDraftAttachment>) {
-        if (!attachmentsDir.exists() || !attachmentsDir.isDirectory) return
-        val keepNames = keep.map { it.fileName }.filter { it.isNotBlank() }.toHashSet()
-        attachmentsDir.listFiles()?.forEach { f ->
-            if (!f.isFile) return@forEach
-            if (f.name !in keepNames) runCatching { f.delete() }
+    private fun readDraftFile(file: File): Pair<String, QuickCaptureDraft>? {
+        if (!file.isFile) return null
+        return runCatching {
+            val raw = file.readText(Charsets.UTF_8)
+            raw to decodeDraft(raw)
+        }.getOrNull()
+    }
+
+    private fun persistedAttachments(): List<QuickCaptureDraftAttachment> =
+        draftFiles.firstNotNullOfOrNull { readDraftFile(it)?.second }?.attachments.orEmpty()
+
+    private fun removeReplacedAttachments(
+        previous: List<QuickCaptureDraftAttachment>,
+        keep: List<QuickCaptureDraftAttachment>,
+    ) {
+        val removed = previous.mapTo(mutableSetOf()) { it.fileName }
+        keep.forEach { removed.remove(it.fileName) }
+        // 只删除上一版明确拥有的文件。选择多张图片时，目录中可能还有尚未发布的下一批。
+        for (name in removed) {
+            if (File(name).name != name) continue
+            val file = File(attachmentsDir, name)
+            if (file.isFile) file.delete()
         }
     }
 
@@ -232,6 +263,8 @@ class QuickCaptureDraftStore(
     }
 
     private companion object {
+        // 独立记录页和悬浮窗可以同时持有 Store，两者使用同一个临时文件。
+        private val mutex = Mutex()
         private const val SCHEMA_VERSION = 1
 
         private const val DRAFT_DIR_NAME = "quick_capture_draft"
@@ -249,6 +282,10 @@ class QuickCaptureDraftStore(
                 out.write(bytes)
                 runCatching { out.fd.sync() }
             }
+            replaceFile(tmp, target)
+        }
+
+        private fun replaceFile(tmp: File, target: File) {
             try {
                 Files.move(
                     tmp.toPath(),
@@ -256,7 +293,7 @@ class QuickCaptureDraftStore(
                     StandardCopyOption.REPLACE_EXISTING,
                     StandardCopyOption.ATOMIC_MOVE,
                 )
-            } catch (_: Exception) {
+            } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
                 // 极少数文件系统可能不支持 ATOMIC_MOVE；仍保证“同目录替换 + REPLACE_EXISTING”。
                 Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
             }
