@@ -60,6 +60,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cc.pscly.onememos.domain.model.Memo
 import cc.pscly.onememos.ui.component.InkCard
+import cc.pscly.onememos.ui.component.InkSectionHeader
 import cc.pscly.onememos.ui.component.MarkdownPreview
 import cc.pscly.onememos.ui.theme.InkBorder
 import cc.pscly.onememos.ui.theme.InkShape
@@ -132,6 +133,7 @@ internal fun ProfileScreenContent(
                 title = {
                     Text(
                         text = title,
+                        style = MaterialTheme.typography.titleLarge,
                         maxLines = 1,
                     )
                 },
@@ -297,10 +299,8 @@ private fun DaySection(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(InkSpacing.X10),
     ) {
-        Text(
-            text = "${section.date}（周${section.date.dayOfWeek.toChinese()}）",
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
+        InkSectionHeader(
+            title = "${section.date}（周${section.date.dayOfWeek.toChinese()}）",
         )
         Column(verticalArrangement = Arrangement.spacedBy(InkSpacing.X10)) {
             section.memos.forEach { memo ->

@@ -4,6 +4,8 @@ import android.app.Activity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -11,14 +13,24 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.CheckCircleOutline
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.PersonOutline
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationDrawerItem
@@ -39,6 +51,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -50,6 +64,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cc.pscly.onememos.R
 import cc.pscly.onememos.ui.accessibility.ReducedMotion
+import cc.pscly.onememos.ui.component.InkHairlineDivider
+import cc.pscly.onememos.ui.theme.InkBorder
+import cc.pscly.onememos.ui.theme.InkShape
 import cc.pscly.onememos.ui.theme.InkSpacing
 import cc.pscly.onememos.navigation.AppNavigationHost
 import cc.pscly.onememos.navigation.ExternalNavigationInput
@@ -183,69 +200,111 @@ fun OneMemosApp(
             drawerState = drawerState,
             gesturesEnabled = false,
             drawerContent = {
-                ModalDrawerSheet {
+                ModalDrawerSheet(
+                    drawerContainerColor = MaterialTheme.colorScheme.surface,
+                    drawerContentColor = MaterialTheme.colorScheme.onSurface,
+                ) {
+                    val drawerItemColors =
+                        NavigationDrawerItemDefaults.colors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = InkBorder.ChipFillSelected),
+                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                            selectedIconColor = MaterialTheme.colorScheme.primary,
+                            unselectedContainerColor = Color.Transparent,
+                            unselectedTextColor = MaterialTheme.colorScheme.onSurface,
+                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     Column(modifier = Modifier.padding(horizontal = InkSpacing.X16, vertical = InkSpacing.X18)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .size(InkSpacing.X8)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primary),
+                            )
+                            Spacer(modifier = Modifier.width(InkSpacing.X10))
                             Text(
                                 text = stringResource(id = R.string.app_name),
+                                style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Spacer(modifier = Modifier.weight(1f))
                             IconButton(onClick = { scope.launch { drawerState.close() } }) {
-                                Icon(imageVector = Icons.Filled.Close, contentDescription = "关闭菜单")
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = "关闭菜单",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
                         }
-                        Spacer(modifier = Modifier.height(InkSpacing.X14))
+                        Spacer(modifier = Modifier.height(InkSpacing.X10))
+                        InkHairlineDivider()
+                        Spacer(modifier = Modifier.height(InkSpacing.X12))
 
                         NavigationDrawerItem(
                             label = { Text("随笔") },
+                            icon = { Icon(imageVector = Icons.Filled.EditNote, contentDescription = null) },
                             selected = current == TopLevelSection.HOME,
                             onClick = { requestSection(TopLevelSection.HOME) },
-                            colors = NavigationDrawerItemDefaults.colors(),
+                            shape = InkShape.Card,
+                            colors = drawerItemColors,
                         )
-                    NavigationDrawerItem(
-                        label = { Text("锦囊") },
-                        selected = current == TopLevelSection.COLLECTIONS,
-                        onClick = {
-                            scope.launch { drawerState.close() }
-                            if (shellUiState.showCollections) {
-                                if (current != TopLevelSection.COLLECTIONS) {
-                                    requestedSection = TopLevelSection.COLLECTIONS.name
-                                }
-                            } else {
-                                showCollectionsDisabledDialog = true
-                            }
-                        },
-                        colors = NavigationDrawerItemDefaults.colors(),
-                    )
-                    if (shellUiState.showTodo) {
                         NavigationDrawerItem(
-                            label = { Text("待办") },
-                            selected = current == TopLevelSection.TODO,
-                            onClick = { requestSection(TopLevelSection.TODO) },
-                            colors = NavigationDrawerItemDefaults.colors(),
+                            label = { Text("锦囊") },
+                            icon = { Icon(imageVector = Icons.Filled.FolderOpen, contentDescription = null) },
+                            selected = current == TopLevelSection.COLLECTIONS,
+                            onClick = {
+                                scope.launch { drawerState.close() }
+                                if (shellUiState.showCollections) {
+                                    if (current != TopLevelSection.COLLECTIONS) {
+                                        requestedSection = TopLevelSection.COLLECTIONS.name
+                                    }
+                                } else {
+                                    showCollectionsDisabledDialog = true
+                                }
+                            },
+                            shape = InkShape.Card,
+                            colors = drawerItemColors,
                         )
-                    }
-                    NavigationDrawerItem(
-                        label = { Text("个人中心") },
-                        selected = current == TopLevelSection.PROFILE,
-                        onClick = { requestSection(TopLevelSection.PROFILE) },
-                        colors = NavigationDrawerItemDefaults.colors(),
-                    )
-                    NavigationDrawerItem(
-                        label = { Text("已归档") },
-                        selected = current == TopLevelSection.ARCHIVED,
-                        onClick = { requestSection(TopLevelSection.ARCHIVED) },
-                        colors = NavigationDrawerItemDefaults.colors(),
-                    )
+                        if (shellUiState.showTodo) {
+                            NavigationDrawerItem(
+                                label = { Text("待办") },
+                                icon = { Icon(imageVector = Icons.Filled.CheckCircleOutline, contentDescription = null) },
+                                selected = current == TopLevelSection.TODO,
+                                onClick = { requestSection(TopLevelSection.TODO) },
+                                shape = InkShape.Card,
+                                colors = drawerItemColors,
+                            )
+                        }
+                        NavigationDrawerItem(
+                            label = { Text("个人中心") },
+                            icon = { Icon(imageVector = Icons.Filled.PersonOutline, contentDescription = null) },
+                            selected = current == TopLevelSection.PROFILE,
+                            onClick = { requestSection(TopLevelSection.PROFILE) },
+                            shape = InkShape.Card,
+                            colors = drawerItemColors,
+                        )
+                        NavigationDrawerItem(
+                            label = { Text("已归档") },
+                            icon = { Icon(imageVector = Icons.Filled.Archive, contentDescription = null) },
+                            selected = current == TopLevelSection.ARCHIVED,
+                            onClick = { requestSection(TopLevelSection.ARCHIVED) },
+                            shape = InkShape.Card,
+                            colors = drawerItemColors,
+                        )
+                        Spacer(modifier = Modifier.height(InkSpacing.X8))
+                        InkHairlineDivider()
+                        Spacer(modifier = Modifier.height(InkSpacing.X8))
                         NavigationDrawerItem(
                             label = { Text("设置") },
+                            icon = { Icon(imageVector = Icons.Filled.Settings, contentDescription = null) },
                             selected = current == TopLevelSection.SETTINGS,
                             onClick = { requestSection(TopLevelSection.SETTINGS) },
-                            colors = NavigationDrawerItemDefaults.colors(),
+                            shape = InkShape.Card,
+                            colors = drawerItemColors,
                         )
                     }
                 }

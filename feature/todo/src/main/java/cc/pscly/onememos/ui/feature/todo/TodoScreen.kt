@@ -61,7 +61,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cc.pscly.onememos.domain.model.TodoItem
 import cc.pscly.onememos.domain.model.TodoList
 import cc.pscly.onememos.ui.component.InkCard
-import cc.pscly.onememos.ui.component.ScrollPaperSurface
+import cc.pscly.onememos.ui.component.InkSectionHeader
 import cc.pscly.onememos.ui.component.SealButton
 import cc.pscly.onememos.ui.component.SealStampOverlay
 import cc.pscly.onememos.ui.theme.InkSpacing
@@ -172,7 +172,7 @@ fun TodoScreen(
     Scaffold(
         topBar = {
             PaperInkTopAppBar(
-                title = { Text("待办") },
+                title = { Text("待办", style = MaterialTheme.typography.titleLarge) },
                 navigationIcon = {
                     IconButton(onClick = onOpenDrawer) {
                         Icon(imageVector = Icons.Filled.Menu, contentDescription = "菜单")
@@ -256,25 +256,22 @@ fun TodoScreen(
                 Modifier
                     .fillMaxSize()
                     .padding(padding)
-                    .padding(horizontal = InkSpacing.X12, vertical = InkSpacing.X10),
+                    .padding(horizontal = InkSpacing.X16, vertical = InkSpacing.X10),
         ) {
-            ScrollPaperSurface(
-                modifier =
-                    Modifier
-                        .fillMaxSize()
-                        .nestedScroll(paperScrollConnection),
-                scrollOffsetPx = paperScrollOffsetPx.floatValue,
-            ) {
-                if (!uiState.enabled) {
+            if (!uiState.enabled) {
+                InkCard {
                     Text(
                         text = "待办功能需要使用“账号登录（BACKEND）”。请先在设置页登录。",
+                        style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    return@ScrollPaperSurface
                 }
-
+            } else {
                 TodoItemsList(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .nestedScroll(paperScrollConnection),
                 ) {
                     if (hasAnyReminders && !notificationPermissionGranted) {
                         item(key = "permission_banner") {
@@ -354,11 +351,7 @@ fun TodoScreen(
                     } else {
                         sections.forEach { section ->
                             item(key = "section_${section.key}") {
-                                Text(
-                                    text = section.title,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                                InkSectionHeader(title = section.title)
                             }
                             items(
                                 items = section.items,

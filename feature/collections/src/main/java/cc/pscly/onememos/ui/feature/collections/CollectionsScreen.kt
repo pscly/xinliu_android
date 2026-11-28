@@ -338,13 +338,16 @@ fun CollectionsScreen(
             PaperInkTopAppBar(
                 title = {
                     Column {
-                        Text(text = "锦囊")
+                        Text(
+                            text = "锦囊",
+                            style = MaterialTheme.typography.titleLarge,
+                        )
                         val last = uiState.breadcrumb.lastOrNull()
                         if (last != null && last.id != null) {
                             Text(
                                 text = last.label,
                                 style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.outline,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                             )
                         }
@@ -484,20 +487,25 @@ fun CollectionsScreen(
             )
         },
     ) { padding ->
-        ScrollPaperSurface(
-            modifier = Modifier.fillMaxSize().padding(padding).padding(InkSpacing.X12),
-            scrollOffsetPx = paperScrollOffsetPx.floatValue,
+        Box(
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .padding(horizontal = InkSpacing.X16, vertical = InkSpacing.X10),
         ) {
             Column(
                 modifier = Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.spacedBy(InkSpacing.X10),
             ) {
                 if (!uiState.enabled) {
-                    Text(
-                        text = "请先使用 Flow Backend 登录后再使用锦囊；自定义服务器模式暂不支持。",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    InkCard {
+                        Text(
+                            text = "请先使用 Flow Backend 登录后再使用锦囊；自定义服务器模式暂不支持。",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     return@Column
                 }
 
