@@ -35,8 +35,11 @@ import cc.pscly.onememos.domain.model.FullSyncStatus
 import cc.pscly.onememos.domain.model.MemoServerState
 import cc.pscly.onememos.domain.model.MemoVisibility
 import cc.pscly.onememos.domain.model.SyncStatus
+import cc.pscly.onememos.domain.model.MemoSyncConflict
 import cc.pscly.onememos.domain.repository.CollectionsRepository
 import cc.pscly.onememos.domain.repository.SettingsRepository
+import cc.pscly.onememos.domain.util.MemoTextRelation
+import cc.pscly.onememos.domain.util.MemoTextSimilarity
 import cc.pscly.onememos.core.database.model.MemoWithAttachments
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
@@ -307,14 +310,32 @@ class MemosSyncWorker @AssistedInject constructor(
 
                     val localUpdatedAt = current.memo.updatedAt
                     if (remote != null && remoteUpdatedAt != null && remoteUpdatedAt > localUpdatedAt) {
-                        handleRemoteNewerConflict(
-                            serverBase = serverBase,
-                            originalServerId = serverId,
-                            local = current,
-                            remote = remote,
-                            remoteUpdatedAt = remoteUpdatedAt,
-                            localUpdatedAt = localUpdatedAt,
-                        )
+                        val relation = MemoTextSimilarity.relation(current.memo.content, remote.content.orEmpty())
+                        when (conflictActionFor(relation)) {
+                            MemoConflictAction.ACCEPT_REMOTE -> {
+                                // 时间戳不同但正文相同，只接受远端元数据和附件，不创建副本。
+                                val remoteEntity = remote.toMemoEntity(existing = current.memo)
+                                val remoteAttachments =
+                                    remote.toAttachmentEntities(
+                                        memoUuid = remoteEntity.uuid,
+                                        existingAttachments = current.attachments,
+                                    )
+                                memoDao.upsertMemoWithAttachments(
+                                    memo = remoteEntity,
+                                    attachments = remoteAttachments,
+                                )
+                            }
+
+                            MemoConflictAction.KEEP_LOCAL_RECOVERY ->
+                                handleRemoteNewerConflict(
+                                    originalServerId = serverId,
+                                    local = current,
+                                    remote = remote,
+                                    remoteUpdatedAt = remoteUpdatedAt,
+                                    localUpdatedAt = localUpdatedAt,
+                                    relation = relation,
+                                )
+                        }
                         continue
                     }
 
@@ -488,24 +509,32 @@ class MemosSyncWorker @AssistedInject constructor(
     }
 
     private suspend fun handleRemoteNewerConflict(
-        serverBase: String,
         originalServerId: String,
         local: MemoWithAttachments,
         remote: MemoDto,
         remoteUpdatedAt: Long,
         localUpdatedAt: Long,
+        relation: MemoTextRelation,
     ) {
         val localMemo = local.memo
 
-        // 1) 先把本地改动以“冲突副本”方式保留下来（并尽量在本次同步中直接上传）。
+        // 1) 先把本地改动以“恢复副本”保存在本地。相似和真实差异都不能静默丢失，
+        //    但也不能在用户确认前自动上传，避免服务端被重复副本污染。
         val conflictUuid = UUID.randomUUID().toString()
         val now = System.currentTimeMillis()
+        val relationLabel =
+            when (relation) {
+                MemoTextRelation.SIMILAR -> "远端正文与本地正文相近"
+                MemoTextRelation.DIFFERENT -> "远端正文与本地正文不同"
+                MemoTextRelation.SAME -> "远端正文与本地正文相同"
+            }
 
         val conflictContent =
             buildString {
-                appendLine("【冲突副本】原记录：$originalServerId")
+                appendLine("【本地恢复副本】原记录：$originalServerId")
                 appendLine("本地编辑时间：${Instant.ofEpochMilli(localUpdatedAt)}")
                 appendLine("服务器更新时间：${Instant.ofEpochMilli(remoteUpdatedAt)}")
+                appendLine("判断：$relationLabel")
                 appendLine()
                 append(localMemo.content)
             }
@@ -526,8 +555,9 @@ class MemosSyncWorker @AssistedInject constructor(
                 serverState = localMemo.serverState,
                 visibility = localMemo.visibility,
                 pinned = localMemo.pinned,
-                syncStatus = SyncStatus.SYNCING,
-                lastSyncError = null,
+                syncStatus = SyncStatus.FAILED,
+                lastSyncError =
+                    "${MemoSyncConflict.ERROR_PREFIX}$relationLabel，已保留本地版本。确认后可上传本地版本。",
             )
 
         val localOnlyAttachments =
@@ -542,7 +572,7 @@ class MemosSyncWorker @AssistedInject constructor(
                     a.copy(
                         id = 0,
                         memoUuid = conflictUuid,
-                        // 冲突副本作为“新 memo”上传：这里强制视为本地附件，避免复用旧 remoteName 带来的绑定失败风险。
+                        // 恢复副本等待用户确认后再上传，这里强制视为本地附件，避免复用旧 remoteName。
                         cacheUri = null,
                         remoteName = null,
                         sortOrder = index,
@@ -550,72 +580,6 @@ class MemosSyncWorker @AssistedInject constructor(
                 }
 
         memoDao.upsertMemoWithAttachments(memo = conflictMemo, attachments = localOnlyAttachments)
-
-        try {
-            val created = createMemoOnServer(serverBase, conflictMemo)
-            val conflictServerId = created.name ?: throw IllegalStateException("服务端未返回 memo.name")
-
-            val createdCreator = created.creator?.trim().orEmpty()
-            if (createdCreator.isNotBlank()) {
-                val currentCreator = settingsRepository.settings.first().currentUserCreator.trim()
-                if (currentCreator.isBlank()) {
-                    settingsRepository.setCurrentUserCreator(createdCreator)
-                }
-            }
-
-            memoDao.upsertMemo(
-                conflictMemo.copy(
-                    serverId = conflictServerId,
-                    creator = created.creator ?: conflictMemo.creator,
-                ),
-            )
-
-            val current = memoDao.getMemo(conflictUuid)
-                ?: throw IllegalStateException("冲突副本写入/读取本地数据库失败")
-            val orderedAttachments =
-                current.attachments.sortedWith(
-                    compareBy<MemoAttachmentEntity> { it.sortOrder }
-                        .thenBy { it.createdAt }
-                        .thenBy { it.id },
-                )
-            val uploadedAttachments = uploadAttachmentsIfNeeded(serverBase, current.memo, orderedAttachments)
-
-            val remoteAttachmentRefs =
-                uploadedAttachments
-                    .mapNotNull { it.remoteName }
-                    .distinct()
-                    .map { AttachmentRefDto(name = it) }
-
-            memosApi.setMemoAttachments(
-                url = MemosUrls.memoAttachments(serverBase, conflictServerId),
-                body = SetMemoAttachmentsRequestDto(
-                    name = conflictServerId,
-                    attachments = remoteAttachmentRefs,
-                ),
-            )
-
-            memoDao.upsertMemo(
-                current.memo.copy(
-                    syncStatus = SyncStatus.SYNCED,
-                    lastSyncError = null,
-                ),
-            )
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: HttpException) {
-            throw e
-        } catch (e: java.io.IOException) {
-            throw e
-        } catch (e: Exception) {
-            val message = e.message?.take(200) ?: "同步失败"
-            val entityToUpdate = memoDao.getMemoEntity(conflictUuid) ?: conflictMemo
-            memoDao.upsertMemo(
-                entityToUpdate.copy(
-                    syncStatus = SyncStatus.FAILED,
-                    lastSyncError = message,
-                ),
-            )
-        }
 
         // 2) 远端更新较新：回滚本地原记录为远端版本，避免覆盖服务端。
         val entity = remote.toMemoEntity(existing = localMemo)

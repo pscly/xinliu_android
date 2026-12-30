@@ -96,10 +96,19 @@ interface MemoDao {
     suspend fun getMemoEntityByServerId(serverId: String): MemoEntity?
 
     @Transaction
-    @Query("SELECT * FROM memos WHERE syncStatus != 'SYNCED' ORDER BY createdAt ASC")
+    @Query(
+        "SELECT * FROM memos " +
+            "WHERE syncStatus != 'SYNCED' " +
+            "AND (lastSyncError IS NULL OR lastSyncError NOT LIKE '冲突待处理：%') " +
+            "ORDER BY createdAt ASC",
+    )
     suspend fun listMemosNeedingSync(): List<MemoWithAttachments>
 
-    @Query("SELECT COUNT(1) FROM memos WHERE syncStatus != 'SYNCED'")
+    @Query(
+        "SELECT COUNT(1) FROM memos " +
+            "WHERE syncStatus != 'SYNCED' " +
+            "AND (lastSyncError IS NULL OR lastSyncError NOT LIKE '冲突待处理：%')",
+    )
     fun observeMemosNeedingSyncCount(): Flow<Int>
 
     @Transaction

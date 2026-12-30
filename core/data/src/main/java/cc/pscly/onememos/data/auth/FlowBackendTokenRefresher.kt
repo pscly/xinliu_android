@@ -52,12 +52,12 @@ class FlowBackendTokenRefresher @Inject constructor(
                 payload?.data?.serverUrl?.trim().orEmpty().ifBlank { payload?.serverUrl?.trim().orEmpty() }
             if (token.isBlank()) return
 
-            // 普通用户无感：仍强制使用默认 memos 服务器；仅 dev2 解锁才允许使用后端返回的 server_url。
+            // 刷新 token 不应把已有账号迁移到新地址。只有历史配置为空时才采用默认地址。
             val serverUrl =
             if (settings.dev2Unlocked) {
-                backendServerUrl
+                backendServerUrl.ifBlank { settings.serverUrl }
             } else {
-                MemosUrls.DEFAULT_MEMOS_SERVER_URL
+                settings.serverUrl.ifBlank { MemosUrls.DEFAULT_MEMOS_SERVER_URL }
             }
             if (settings.dev2Unlocked && serverUrl.isBlank()) return
 

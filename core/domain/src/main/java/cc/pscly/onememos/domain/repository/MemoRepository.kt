@@ -84,4 +84,7 @@ interface MemoRepository {
         content: String,
         attachments: List<MemoAttachmentDraft>,
     )
+
+    /** 将本地保留的冲突副本重新排入同步队列。 */
+    suspend fun retryMemoSync(uuid: String) = Unit
 }

@@ -92,6 +92,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cc.pscly.onememos.core.network.MemosUrls
 import cc.pscly.onememos.domain.model.MemoServerState
 import cc.pscly.onememos.domain.model.SyncStatus
+import cc.pscly.onememos.domain.model.MemoSyncConflict
 import cc.pscly.onememos.domain.tag.TagExtractor
 import cc.pscly.onememos.domain.tag.TagStat
 import cc.pscly.onememos.ui.component.ImageViewerDialog
@@ -472,9 +473,15 @@ fun EditorScreen(
                 }
 
                 if (uiState.syncStatus == SyncStatus.FAILED && !uiState.lastSyncError.isNullOrBlank()) {
+                    val pendingConflict = MemoSyncConflict.isPending(uiState.lastSyncError)
                     InkRetryBanner(
-                        message = "同步失败：${uiState.lastSyncError}",
-                        retryLabel = "重试同步",
+                        message =
+                            if (pendingConflict) {
+                                "已保留本地版本，${uiState.lastSyncError.orEmpty().removePrefix(MemoSyncConflict.ERROR_PREFIX)}"
+                            } else {
+                                "同步失败：${uiState.lastSyncError}"
+                            },
+                        retryLabel = if (pendingConflict) "上传本地版本" else "重试同步",
                         onRetry = viewModel::retrySync,
                     )
                 }

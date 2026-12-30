@@ -245,12 +245,12 @@ internal val Context.settingsDataStore: DataStore<Preferences> by preferencesDat
                         // 升级用户：若已经配置过 serverUrl/token，则默认视为“已完成引导”，避免更新后首次打开被打断。
                         ?: (serverUrl.isNotBlank() || token.isNotBlank())
 
-                // 普通用户无感：只要已登录/已配置 token，就强制使用默认服务器；避免 UI 与配置暴露“服务器概念”。
-                // 仅当已解锁开发者模式2时才允许使用自定义 serverUrl。
+                // 新默认域名只用于没有历史地址的新配置。已有 serverUrl 必须继续使用，
+                // 避免升级时把真实数据自动切换到另一个服务地址。
                 val effectiveServerUrl =
                     if (token.isBlank()) {
                         serverUrl
-                    } else if (dev2Unlocked) {
+                    } else if (serverUrl.isNotBlank()) {
                         serverUrl
                     } else {
                         MemosUrls.DEFAULT_MEMOS_SERVER_URL
@@ -1003,11 +1003,11 @@ internal val Context.settingsDataStore: DataStore<Preferences> by preferencesDat
         val dev2Unlocked = prefs[Keys.DEV2_UNLOCKED] ?: false
         val token = encryptedTokenStorage.getToken().trim()
 
-        // 与 settings 映射保持一致：只要已有 token，且未解锁 dev2，就强制使用默认服务器。
+        // 与 settings 映射保持一致：已有 serverUrl 优先，空配置才使用新默认服务器。
         val effectiveServerUrl =
             if (token.isBlank()) {
                 serverUrl
-            } else if (dev2Unlocked) {
+            } else if (serverUrl.isNotBlank()) {
                 serverUrl
             } else {
                 MemosUrls.DEFAULT_MEMOS_SERVER_URL

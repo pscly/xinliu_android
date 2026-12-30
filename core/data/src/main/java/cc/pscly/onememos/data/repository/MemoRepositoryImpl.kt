@@ -11,6 +11,7 @@ import cc.pscly.onememos.domain.model.MemoLocation
 import cc.pscly.onememos.domain.model.MemoServerState
 import cc.pscly.onememos.domain.model.MemoVisibility
 import cc.pscly.onememos.domain.model.SyncStatus
+import cc.pscly.onememos.domain.model.MemoSyncConflict
 import cc.pscly.onememos.domain.repository.MemoRepository
 import cc.pscly.onememos.domain.repository.SettingsRepository
 import cc.pscly.onememos.domain.sync.SyncScheduler
@@ -319,5 +320,22 @@ class MemoRepositoryImpl @Inject constructor(
 
         memoDao.upsertMemoWithAttachments(memo = memo, attachments = newEntities)
         syncScheduler.requestSync()
+    }
+
+    override suspend fun retryMemoSync(uuid: String) {
+        val existing = memoDao.getMemoEntity(uuid) ?: return
+        val status = nextSyncStatus(existing.serverId)
+        memoDao.upsertMemo(
+            existing.copy(
+                syncStatus = status,
+                lastSyncError = null,
+            ),
+        )
+        // 冲突副本不会自动排队，用户明确点击后才立即尝试上传。
+        if (MemoSyncConflict.isPending(existing.lastSyncError)) {
+            syncScheduler.requestImmediateSync()
+        } else {
+            syncScheduler.requestSync()
+        }
     }
 }

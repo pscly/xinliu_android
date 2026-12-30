@@ -668,7 +668,15 @@ class EditorViewModel @Inject constructor(
     }
 
     fun retrySync() {
-        syncScheduler.requestSync()
+        val uuid = _uiState.value.uuid
+        if (uuid.isNullOrBlank()) {
+            syncScheduler.requestImmediateSync()
+            return
+        }
+        viewModelScope.launch {
+            memoRepository.retryMemoSync(uuid)
+            syncScheduler.requestImmediateSync()
+        }
     }
 
     fun archive() {
