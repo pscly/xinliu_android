@@ -18,6 +18,7 @@ import okhttp3.Protocol
  */
 class IpFamilyEventListener(
     private val dns: IpFamilyDns,
+    private val onTransportFailure: () -> Unit = {},
 ) : EventListener() {
     override fun connectEnd(
         call: Call,
@@ -56,6 +57,10 @@ class IpFamilyEventListener(
         call: Call,
         ex: IOException,
     ) {
+        // 请求已经结束，先清掉可能失效的空闲连接，让下次核对回执或重读分页能重新建连。
+        if (!call.isCanceled() && (ex is java.net.SocketTimeoutException || ex is java.net.SocketException)) {
+            onTransportFailure()
+        }
         Log.w(
             TAG,
             "callFailed host=${call.request().url.host} method=${call.request().method} " +

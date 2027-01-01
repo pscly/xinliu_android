@@ -110,6 +110,7 @@ class FullSyncHelpersTest {
             )
 
             // NORMAL 两页 + ARCHIVED 两页
+            assertEquals(listOf(250, 250, 250, 250), api.calls.map { it.pageSize })
             assertEquals(4, api.calls.size)
             assertEquals(MemoServerState.NORMAL.name, api.calls[0].state)
             assertEquals(null, api.calls[0].pageToken)

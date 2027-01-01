@@ -42,7 +42,7 @@ internal suspend fun createMemoWithReceipt(
         currentCoroutineContext().ensureActive()
         val name = "memos/$id"
         val receipt = try {
-            api.getMemo(MemosUrls.memo(serverBase, name))
+            readMemoWithRetry { api.getMemo(MemosUrls.memo(serverBase, name)) }
         } catch (read: HttpException) {
             if (read.code() == 404) throw e
             throw read

@@ -31,7 +31,7 @@ import javax.inject.Inject
 
 /** 仅用户确认后运行。与正常同步共用互斥锁，避免主库拉入临时记录。 */
 class MemoSyncCheckImpl @Inject constructor(
-    @ApplicationContext private val context: Context,
+    @param:ApplicationContext private val context: Context,
     private val settings: SettingsRepository,
     private val api: MemosApi,
     private val extras: MemosMemoExtrasApi,
@@ -111,7 +111,7 @@ class MemoSyncCheckImpl @Inject constructor(
             } finally {
                 // 页面退出时仍完成有限时的核验和清理。网络不确定则保留查找线索。
                 cleaned = !createdOrUncertain || withContext(NonCancellable) {
-                    runCatching { withTimeout(35_000) { cleanUp() } }.getOrDefault(false)
+                    runCatching { withTimeout(65_000) { cleanUp() } }.getOrDefault(false)
                 }
             }
             val elapsedMs = (System.nanoTime() - start) / 1_000_000

@@ -73,7 +73,8 @@ internal suspend fun refreshFromServerFull(
                 readMemoWithRetry {
                     memosApi.listMemos(
                         url = MemosUrls.listMemos(serverBase),
-                        pageSize = 500,
+                        // 大量长正文经移动网络传输时，缩短单页下载与失败后重读的时间。
+                        pageSize = 250,
                         pageToken = pageToken,
                         state = state,
                         orderBy = "name asc",

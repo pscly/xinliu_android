@@ -379,4 +379,23 @@ class MemoSyncRoundTripTest {
         assertEquals(remote.name, dao.getMemoEntity(id)?.serverId)
         assertEquals(SyncStatus.SYNCED, dao.getMemoEntity(id)?.syncStatus)
     }
+
+    @Test fun resettingTheConnectionRetriesOnlyTheRead() = runBlocking {
+        dao.upsertMemo(local.copy(updatedAt = 2000))
+        duringGet = { if (calls.size == 1) throw java.net.SocketException("Connection reset") }
+        assertEquals(ListenableWorker.Result.success(), sync())
+        assertEquals(listOf("getMemo", "getMemo", "listMemos"), calls)
+    }
+
+    @Test fun delayedCreateReceiptIsRereadWithoutRepeatingThePost() = runBlocking {
+        val id = "e01c3531-ae90-4d55-8e55-f4c31640f3db"
+        dao.upsertMemo(local.copy(uuid = id, serverId = null))
+        remote = remote.copy(name = "memos/$id")
+        duringCreate = { throw java.net.SocketTimeoutException("服务器已提交") }
+        duringGet = { if (calls.count { it == "getMemo" } == 1) throw java.net.SocketTimeoutException("回执读取超时") }
+        assertEquals(ListenableWorker.Result.success(), sync())
+        assertEquals(listOf("createMemo", "getMemo", "getMemo", "listMemos"), calls)
+        assertEquals(remote.name, dao.getMemoEntity(id)?.serverId)
+        assertEquals(SyncStatus.SYNCED, dao.getMemoEntity(id)?.syncStatus)
+    }
 }

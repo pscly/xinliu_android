@@ -10,10 +10,12 @@ import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
+import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
+import java.util.concurrent.TimeUnit
 import javax.inject.Singleton
 
 @Module
@@ -49,13 +51,22 @@ object NetworkModule {
 
     @Provides
     @Singleton
-    fun provideRetrofit(client: OkHttpClient): Retrofit =
-        Retrofit.Builder()
+    fun provideRetrofit(client: OkHttpClient, ipFamilyDns: IpFamilyDns): Retrofit {
+        // 随笔 API 使用独立连接池。超时后不复用闲置连接，也不打断图片加载、登录或并发中的请求。
+        val pool = ConnectionPool(3, 30, TimeUnit.SECONDS)
+        val memoClient = client.newBuilder()
+            .connectionPool(pool)
+            .eventListener(IpFamilyEventListener(ipFamilyDns, pool::evictAll))
+            .readTimeout(25, TimeUnit.SECONDS)
+            .writeTimeout(20, TimeUnit.SECONDS)
+            .build()
+        return Retrofit.Builder()
             // baseUrl 只是占位，实际请求都会通过 @Url 传入完整 URL
             .baseUrl("https://example.invalid/")
-            .client(client)
+            .client(memoClient)
             .addConverterFactory(GsonConverterFactory.create())
             .build()
+    }
 
     @Provides
     @Singleton

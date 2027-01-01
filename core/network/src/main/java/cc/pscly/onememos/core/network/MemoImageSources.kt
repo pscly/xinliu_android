@@ -3,6 +3,7 @@ package cc.pscly.onememos.core.network
 import android.net.Uri
 
 /** 多个地址始终来自同一条附件记录。只有前一个地址无法加载时才尝试下一个。 */
+@ConsistentCopyVisibility
 data class MemoImageSources internal constructor(val candidates: List<String>)
 
 fun memoImageModel(

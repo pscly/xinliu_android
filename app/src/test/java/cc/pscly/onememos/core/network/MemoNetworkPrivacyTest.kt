@@ -1,6 +1,7 @@
 package cc.pscly.onememos.core.network
 
 import android.app.Application
+import cc.pscly.onememos.di.NetworkModule
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.junit.Assert.assertFalse
@@ -31,5 +32,27 @@ class MemoNetworkPrivacyTest {
         assertTrue(messages.contains("SocketTimeoutException"))
         assertFalse(messages.contains("private-record-id"))
         assertFalse(messages.contains("contains-private-details"))
+    }
+
+    @Test fun memoTransportHasItsOwnPoolAndBoundedWaitWithoutChangingTheImageClient() {
+        val base = OkHttpClient()
+        val transport = NetworkModule.provideRetrofit(base, IpFamilyDns()).callFactory() as OkHttpClient
+        assertTrue(base.connectionPool !== transport.connectionPool)
+        org.junit.Assert.assertEquals(10_000, base.readTimeoutMillis)
+        org.junit.Assert.assertEquals(25_000, transport.readTimeoutMillis)
+        org.junit.Assert.assertEquals(20_000, transport.writeTimeoutMillis)
+        org.junit.Assert.assertEquals(base.connectTimeoutMillis, transport.connectTimeoutMillis)
+    }
+
+    @Test fun retireIdleConnectionsOnTransportFailureButNotOnCancellation() {
+        var retirements = 0
+        val listener = IpFamilyEventListener(IpFamilyDns()) { retirements++ }
+        val call = OkHttpClient().newCall(Request.Builder().url("https://example.invalid/api/v1/memos").build())
+        listener.callFailed(call, SocketTimeoutException())
+        listener.callFailed(call, java.net.SocketException("reset"))
+        listener.callFailed(call, java.io.IOException("other"))
+        call.cancel()
+        listener.callFailed(call, SocketTimeoutException())
+        org.junit.Assert.assertEquals(2, retirements)
     }
 }
