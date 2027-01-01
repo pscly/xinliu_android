@@ -1,14 +1,17 @@
 package cc.pscly.onememos.data.auth
 
+import android.os.SystemClock
 import cc.pscly.onememos.core.network.FlowAuthRequest
 import cc.pscly.onememos.core.network.FlowBackendApi
 import cc.pscly.onememos.core.network.MemosCurrentUserResolver
 import cc.pscly.onememos.core.network.MemosUrls
 import cc.pscly.onememos.domain.model.LoginMode
 import cc.pscly.onememos.domain.repository.SettingsRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -28,23 +31,30 @@ class FlowBackendTokenRefresher @Inject constructor(
     private val currentUserResolver: MemosCurrentUserResolver,
 ) {
     private val mutex = Mutex()
+    // 自动刷新失败后，短时间反复切换前后台不应反复提交登录。与手动登录、随笔同步互不阻塞。
+    private var retryAfterMs = 0L
+    private var failedCreator: String? = null
 
     suspend fun refreshIfPossible() {
         mutex.withLock {
             val settings = settingsRepository.settings.first()
             if (settings.loginMode != LoginMode.BACKEND) return
+            if (settings.currentUserCreator == failedCreator && SystemClock.elapsedRealtime() < retryAfterMs) return
             val cred = flowBackendCredentialStorage.get() ?: return
 
-            val resp =
-                runCatching {
-                    flowBackendApi.login(
-                        FlowAuthRequest(
-                            username = cred.username,
-                            password = cred.password,
-                        ),
-                    )
-                }.getOrNull() ?: return
-
+            val resp = try {
+                flowBackendApi.login(FlowAuthRequest(username = cred.username, password = cred.password))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: IOException) {
+                failedCreator = settings.currentUserCreator
+                retryAfterMs = SystemClock.elapsedRealtime() + 60_000
+                return
+            } catch (_: Exception) {
+                return
+            }
+            failedCreator = null
+            retryAfterMs = 0L
             if (!resp.isSuccessful) return
             val payload = resp.body()
             val token = payload?.data?.token?.trim().orEmpty().ifBlank { payload?.token?.trim().orEmpty() }

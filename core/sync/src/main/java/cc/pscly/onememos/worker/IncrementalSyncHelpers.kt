@@ -51,13 +51,15 @@ private suspend fun MemosApi.listRecentMemos(
     pageToken: String?,
     orderBy: String?,
 ): ListMemosResponseDto =
-    listMemos(
-        url = url,
-        pageSize = 50,
-        pageToken = pageToken,
-        state = MemoServerState.NORMAL.name,
-        orderBy = orderBy,
-    )
+    readMemoWithRetry {
+        listMemos(
+            url = url,
+            pageSize = 50,
+            pageToken = pageToken,
+            state = MemoServerState.NORMAL.name,
+            orderBy = orderBy,
+        )
+    }
 
 private fun HttpException.isInvalidOrderBy(): Boolean {
     if (code() != 400) return false

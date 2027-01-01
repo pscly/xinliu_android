@@ -12,9 +12,9 @@ import okhttp3.Protocol
  * 网络诊断 + 地址族自适应：
  * - `connectEnd`：记录该 host 实际连上的地址族，交给 [IpFamilyDns] 下次优先使用；
  * - `connectFailed` / `callFailed`：打一条 warning，便于用 `adb logcat -s MemoNet`
- *   直接看到“哪个 host/地址/异常类型”导致同步失败（Release 包也有，量很小）。
+ *   直接看到主机和异常类型（Release 包也有，量很小）。
  *
- * 注意：只记录 host 与异常类型，不打印请求头/正文，避免泄露凭据。
+ * 注意：只记录主机、请求方法与异常类型，路径、异常详情可能包含记录编号或文件名。
  */
 class IpFamilyEventListener(
     private val dns: IpFamilyDns,
@@ -39,14 +39,14 @@ class IpFamilyEventListener(
         val address = inetSocketAddress.address
         Log.w(
             TAG,
-            "connectFailed host=${call.request().url.host} addr=$address " +
-                "err=${ex.javaClass.simpleName}: ${ex.message}",
+            "connectFailed host=${call.request().url.host} " +
+                "err=${ex.javaClass.simpleName}",
         )
         if (address != null && isProxyFakeIp(address)) {
             // 这类地址只有 VPN/代理客户端自己认识；它一旦不可用，应用侧无法绕开，只能提示改直连。
             Log.w(
                 TAG,
-                "检测到代理/VPN 的 fake-ip（$address）：如果持续超时，" +
+                "检测到代理/VPN 的 fake-ip：如果持续超时，" +
                     "请在代理客户端把 ${call.request().url.host} 设为直连（DIRECT），或关闭代理后重试",
             )
         }
@@ -58,8 +58,8 @@ class IpFamilyEventListener(
     ) {
         Log.w(
             TAG,
-            "callFailed host=${call.request().url.host} path=${call.request().url.encodedPath} " +
-                "err=${ex.javaClass.simpleName}: ${ex.message}",
+            "callFailed host=${call.request().url.host} method=${call.request().method} " +
+                "err=${ex.javaClass.simpleName}",
         )
     }
 

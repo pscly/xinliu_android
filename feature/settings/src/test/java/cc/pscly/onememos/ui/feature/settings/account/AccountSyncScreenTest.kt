@@ -45,6 +45,37 @@ class AccountSyncScreenTest {
     val composeRule = createComposeRule()
 
     @Test
+    fun privateWriteCheckIsOptInAndNeverOverlapsAFullSync() {
+        var checked = 0
+        var state by mutableStateOf(snapshot(AccountSyncHealth.Healthy(100L)))
+        var running by mutableStateOf(false)
+        composeRule.setContent {
+            OneMemosTheme {
+                AdvancedSyncContent(
+                    snapshot = state, onBack = {}, onConfirmFullResync = {},
+                    checkRunning = running, onRunCheck = { checked++; running = true },
+                )
+            }
+        }
+        val tag = "settings_memo_check"
+        assertTrue(composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isEmpty())
+        state = state.copy(cdnEnabled = true)
+        composeRule.onNodeWithTag(tag).performScrollTo().performClick()
+        composeRule.onNodeWithText("其他设备", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("取消").performClick()
+        assertEquals(0, checked)
+        composeRule.onNodeWithTag(tag).performScrollTo().performClick()
+        composeRule.onNodeWithText("开始检查").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, checked)
+        composeRule.onNodeWithTag(tag).assertIsNotEnabled()
+        composeRule.onNodeWithTag("settings_account_full_resync_action").assertIsNotEnabled()
+        running = false
+        state = state.copy(health = AccountSyncHealth.Syncing)
+        composeRule.onNodeWithTag(tag).assertIsNotEnabled()
+    }
+
+    @Test
     fun switchingEndpointRequiresConfirmationAndIsNotOfferedForCustomAddresses() {
         var target: Boolean? = null
         var state by mutableStateOf(snapshot(AccountSyncHealth.Healthy(100L)))

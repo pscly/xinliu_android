@@ -111,6 +111,27 @@ class IncrementalSyncHelpersTest {
             assertEquals(listOf(RECENT_MEMOS_ORDER_BY), api.orderByCalls)
         }
 
+    @Test
+    fun gatewayFailureRetriesSamePageAndOrderOnce() = runBlocking {
+        val page = ListMemosResponseDto(nextPageToken = "page-3")
+        val api = RecordingMemosApi(ArrayDeque(listOf(page)), firstOrderedError = httpException(504, "{}"))
+        val result = listRecentMemosPage(api, "https://example.com/api/v1/memos", "page-2", RECENT_MEMOS_ORDER_BY)
+        assertSame(page, result.response)
+        assertEquals(listOf("page-2", "page-2"), api.pageTokenCalls)
+        assertEquals(listOf(RECENT_MEMOS_ORDER_BY, RECENT_MEMOS_ORDER_BY), api.orderByCalls)
+    }
+
+    @Test
+    fun authFailureNeverRetries() = runBlocking {
+        val denied = httpException(401, "{}")
+        val api = RecordingMemosApi(ArrayDeque(), firstOrderedError = denied)
+        val error = runCatching {
+            listRecentMemosPage(api, "https://example.com/api/v1/memos", null, RECENT_MEMOS_ORDER_BY)
+        }.exceptionOrNull()
+        assertSame(denied, error)
+        assertEquals(1, api.pageTokenCalls.size)
+    }
+
     private class RecordingMemosApi(
         private val responses: ArrayDeque<ListMemosResponseDto>,
         private var firstOrderedError: HttpException? = null,

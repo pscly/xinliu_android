@@ -90,7 +90,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import cc.pscly.onememos.core.network.MemosUrls
+import cc.pscly.onememos.core.network.memoImageModel
 import cc.pscly.onememos.domain.model.MemoServerState
 import cc.pscly.onememos.domain.model.MemoSyncConflict
 import cc.pscly.onememos.domain.model.SyncStatus
@@ -284,24 +284,9 @@ fun EditorScreen(
     val fullImageModels =
         remember(uiState.attachments, serverBase) {
             uiState.attachments.mapNotNull { a ->
-                val cacheModel = usableFileUri(a.cacheUri)
-                when {
-                    cacheModel != null -> cacheModel
-                    !a.localUri.isNullOrBlank() -> a.localUri
-                    !serverBase.isNullOrBlank() &&
-                        !a.remoteName.isNullOrBlank() &&
-                        !a.filename.isNullOrBlank() &&
-                        a.mimeType?.startsWith("image/") == true -> {
-                        MemosUrls.attachmentFileUrl(
-                            base = serverBase,
-                            attachmentName = a.remoteName,
-                            filename = a.filename,
-                            thumbnail = false,
-                        )
-                    }
-
-                    else -> null
-                }
+                memoImageModel(
+                    a.cacheUri, a.localUri, serverBase, a.remoteName, a.filename, a.mimeType, thumbnail = false,
+                )
             }
         }
 
@@ -648,46 +633,18 @@ fun EditorScreen(
                         horizontalArrangement = Arrangement.spacedBy(InkSpacing.X10),
                     ) {
                         itemsIndexed(uiState.attachments, key = { _, it -> it.key }) { index, attachment ->
-                            val remoteName = attachment.remoteName
-                            val filename = attachment.filename
-                            val cacheModel = usableFileUri(attachment.cacheUri)
-                            val thumbnailModel =
-                                when {
-                                    cacheModel != null -> cacheModel
-                                    !attachment.localUri.isNullOrBlank() -> attachment.localUri
-                                    !serverBase.isNullOrBlank() &&
-                                        !remoteName.isNullOrBlank() &&
-                                        !filename.isNullOrBlank() &&
-                                        attachment.mimeType?.startsWith("image/") == true -> {
-                                        MemosUrls.attachmentFileUrl(
-                                            base = serverBase,
-                                            attachmentName = remoteName,
-                                            filename = filename,
-                                            thumbnail = true,
-                                        )
-                                    }
-
-                                    else -> null
-                                }
-
-                            val fullModel =
-                                when {
-                                    cacheModel != null -> cacheModel
-                                    !attachment.localUri.isNullOrBlank() -> attachment.localUri
-                                    !serverBase.isNullOrBlank() &&
-                                        !remoteName.isNullOrBlank() &&
-                                        !filename.isNullOrBlank() &&
-                                        attachment.mimeType?.startsWith("image/") == true -> {
-                                        MemosUrls.attachmentFileUrl(
-                                            base = serverBase,
-                                            attachmentName = remoteName,
-                                            filename = filename,
-                                            thumbnail = false,
-                                        )
-                                    }
-
-                                    else -> null
-                                }
+                            val thumbnailModel = remember(attachment, serverBase) {
+                                memoImageModel(
+                                    attachment.cacheUri, attachment.localUri, serverBase,
+                                    attachment.remoteName, attachment.filename, attachment.mimeType, thumbnail = true,
+                                )
+                            }
+                            val fullModel = remember(attachment, serverBase) {
+                                memoImageModel(
+                                    attachment.cacheUri, attachment.localUri, serverBase,
+                                    attachment.remoteName, attachment.filename, attachment.mimeType, thumbnail = false,
+                                )
+                            }
 
                             val canEditAttachments = uiState.canEdit && uiState.attachmentsEditable
                             val showReorder = reorderMode && canEditAttachments && uiState.attachments.size >= 2
@@ -1219,15 +1176,3 @@ private const val DualPaneMinWidthDp = 840
  * 它仍是普通文本，可以点选、可以手动删除。
  */
 private const val INK_STAMP_ALPHA = LeadingTimeStamp.MUTED_ALPHA
-
-private fun usableFileUri(uri: String?): String? {
-    if (uri.isNullOrBlank()) return null
-    return runCatching {
-        val parsed = android.net.Uri.parse(uri)
-        if (!parsed.scheme.equals("file", ignoreCase = true)) return@runCatching null
-        // 体验优化：避免在 Compose 组合/滚动路径做磁盘 IO（File.exists）。
-        // cacheUri 由缓存写入方保证存在，失效清理由后台逻辑处理。
-        val path = parsed.path ?: return@runCatching null
-        if (path.isBlank()) null else uri
-    }.getOrNull()
-}

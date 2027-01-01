@@ -1,5 +1,6 @@
 package cc.pscly.onememos.di
 
+import cc.pscly.onememos.domain.settings.MemoSyncCheck
 import cc.pscly.onememos.domain.sync.SyncScheduler
 import cc.pscly.onememos.domain.sync.SyncStatusMonitor
 import cc.pscly.onememos.domain.sync.TodoReminderScheduler
@@ -9,6 +10,7 @@ import cc.pscly.onememos.worker.WorkManagerTodoReminderScheduler
 import cc.pscly.onememos.worker.WorkManagerTodoReminderTestScheduler
 import cc.pscly.onememos.worker.WorkManagerTodoSyncScheduler
 import cc.pscly.onememos.worker.AndroidSyncWorkManager
+import cc.pscly.onememos.worker.MemoSyncCheckImpl
 import cc.pscly.onememos.worker.SyncWorkManager
 import cc.pscly.onememos.worker.WorkManagerSyncScheduler
 import cc.pscly.onememos.worker.WorkManagerSyncStatusMonitor
@@ -20,6 +22,9 @@ import dagger.hilt.components.SingletonComponent
 @Module
 @InstallIn(SingletonComponent::class)
 abstract class WorkerModule {
+    @Binds
+    abstract fun bindMemoSyncCheck(impl: MemoSyncCheckImpl): MemoSyncCheck
+
     @Binds
     abstract fun bindSyncScheduler(impl: WorkManagerSyncScheduler): SyncScheduler
 

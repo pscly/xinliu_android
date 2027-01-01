@@ -45,7 +45,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
-import cc.pscly.onememos.core.network.MemosUrls
+import cc.pscly.onememos.core.network.memoImageModel
 import cc.pscly.onememos.domain.derived.MarkdownDeriver
 import cc.pscly.onememos.domain.model.Memo
 import cc.pscly.onememos.domain.model.SyncStatus
@@ -148,27 +148,9 @@ internal fun MemoItem(
             remember(memo.attachments, serverBase) {
                 memo.attachments
                     .mapNotNull { a ->
-                        // a.* 跨 Gradle 模块后不再允许对属性做 smart cast；用局部变量保持语义不变。
-                        val remoteName = a.remoteName
-                        val filename = a.filename
-                        val cacheModel = usableFileUri(a.cacheUri)
-                        when {
-                            cacheModel != null -> cacheModel
-                            !a.localUri.isNullOrBlank() -> a.localUri
-                            !serverBase.isNullOrBlank() &&
-                                !remoteName.isNullOrBlank() &&
-                                !filename.isNullOrBlank() &&
-                                a.mimeType?.startsWith("image/") == true -> {
-                                MemosUrls.attachmentFileUrl(
-                                    base = serverBase,
-                                    attachmentName = remoteName,
-                                    filename = filename,
-                                    thumbnail = true,
-                                )
-                            }
-
-                            else -> null
-                        }
+                        memoImageModel(
+                            a.cacheUri, a.localUri, serverBase, a.remoteName, a.filename, a.mimeType, thumbnail = true,
+                        )
                     }
             }
         val nonImageAttachmentCount = (memo.attachments.size - allImageThumbModels.size).coerceAtLeast(0)
@@ -530,16 +512,4 @@ private fun MemoImageTile(
             }
         }
     }
-}
-
-private fun usableFileUri(uri: String?): String? {
-    if (uri.isNullOrBlank()) return null
-    return runCatching {
-        val parsed = android.net.Uri.parse(uri)
-        if (!parsed.scheme.equals("file", ignoreCase = true)) return@runCatching null
-        // 体验优化：避免在 Compose 组合/滚动路径做磁盘 IO（File.exists）。
-        // 约定：cacheUri 写入时保证文件存在；缓存裁剪/清理时会同步清空 DB 字段。
-        val path = parsed.path ?: return@runCatching null
-        if (path.isBlank()) null else uri
-    }.getOrNull()
 }

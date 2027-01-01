@@ -28,6 +28,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cc.pscly.onememos.domain.settings.AccountSyncHealth
 import cc.pscly.onememos.domain.settings.AccountSyncSettingsCommand
 import cc.pscly.onememos.domain.settings.AccountSyncSettingsSnapshot
+import cc.pscly.onememos.domain.settings.MemoCheckResult
 import cc.pscly.onememos.domain.settings.SettingsCapabilityError
 import cc.pscly.onememos.feature.settings.R
 import cc.pscly.onememos.ui.component.InkCard
@@ -41,8 +42,10 @@ fun AdvancedSyncScreen(
     confirmation: SettingsConfirmation?,
     onDismissConfirmation: () -> Unit,
     viewModel: AccountSyncViewModel = hiltViewModel(),
+    checkViewModel: MemoSyncCheckViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val checkState by checkViewModel.state.collectAsStateWithLifecycle()
     val snapshot = uiState.snapshot
     if (snapshot == null) {
         AccountPaperPage {
@@ -69,6 +72,9 @@ fun AdvancedSyncScreen(
         },
         onAcknowledgeFullResyncCompletion = viewModel::acknowledgeFullResyncCompletion,
         commandError = uiState.fullResyncError,
+        checkRunning = checkState.running,
+        checkResult = checkState.result,
+        onRunCheck = checkViewModel::start,
     )
 }
 
@@ -83,6 +89,9 @@ fun AdvancedSyncContent(
     onDismissConfirmation: () -> Unit = {},
     onAcknowledgeFullResyncCompletion: (String) -> Unit = {},
     commandError: SettingsCapabilityError? = null,
+    checkRunning: Boolean = false,
+    checkResult: MemoCheckResult? = null,
+    onRunCheck: () -> Unit = {},
 ) {
     val completed =
         snapshot.health as? AccountSyncHealth.FullResyncCompleted
@@ -156,7 +165,7 @@ fun AdvancedSyncContent(
                     onClick = {
                         onRequestFullResync()
                     },
-                    enabled = action.enabled,
+                    enabled = action.enabled && !checkRunning,
                     modifier =
                         Modifier
                             .padding(top = InkSpacing.X10)
@@ -169,6 +178,14 @@ fun AdvancedSyncContent(
                     Text(text = actionLabel)
                 }
             }
+        }
+        if (snapshot.cdnEnabled != null) {
+            MemoSyncCheckCard(
+                running = checkRunning,
+                enabled = snapshot.commandInFlight == null && (action.enabled || completed != null),
+                result = checkResult,
+                onRun = onRunCheck,
+            )
         }
     }
 

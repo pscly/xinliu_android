@@ -132,16 +132,26 @@ interface MemoDao {
         attachments: List<MemoAttachmentEntity>,
         version: MemoLocalVersionEntity?,
     ): Boolean {
-        if (expected == null) {
+        val currentRow = if (expected == null) {
             if (remote.serverId == null || getMemoEntityByServerId(remote.serverId) != null) return false
             if (getMemoEntity(remote.uuid) != null) return false
-        } else if (getMemoEntity(expected.uuid) != expected) {
-            return false
+            null
+        } else {
+            val row = getMemo(expected.uuid) ?: return false
+            if (row.memo != expected || expected.uuid != remote.uuid) return false
+            row
         }
         if (version != null && !hasVersion(version.memoUuid, version.content, version.attachmentsJson)) {
             insertVersion(version)
         }
-        upsertMemoWithAttachments(remote, attachments)
+        // 远端只改正文时不重建附件。同步期间预取刚写入的缓存也要保留。
+        val latest = currentRow?.attachments.orEmpty()
+        val merged = attachments.map { file ->
+            val current = latest.firstOrNull { it.remoteName == file.remoteName && it.id == file.id }
+            if (current == null) file else file.copy(cacheUri = current.cacheUri, localUri = current.localUri)
+        }
+        if (merged == latest.sortedBy { it.sortOrder }) upsertMemo(remote)
+        else upsertMemoWithAttachments(remote, merged)
         return true
     }
 

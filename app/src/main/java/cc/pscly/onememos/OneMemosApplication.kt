@@ -116,6 +116,7 @@ class OneMemosApplication : Application(), Configuration.Provider, ImageLoaderFa
     override fun newImageLoader(): ImageLoader =
         ImageLoader.Builder(this)
             .okHttpClient(okHttpClientLazy.get())
+            .components { add(MemoImageFallback()) }
             .crossfade(true)
             // 与 Hilt 提供的 ImageLoader 保持一致：启用磁盘缓存，减少反复请求与流量消耗。
             .memoryCache {

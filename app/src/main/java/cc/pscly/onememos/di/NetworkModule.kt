@@ -5,6 +5,7 @@ import cc.pscly.onememos.core.network.AuthorizationInterceptor
 import cc.pscly.onememos.core.network.IpFamilyDns
 import cc.pscly.onememos.core.network.IpFamilyEventListener
 import cc.pscly.onememos.core.network.MemosApi
+import cc.pscly.onememos.core.network.MemosMemoExtrasApi
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -60,4 +61,9 @@ object NetworkModule {
     @Singleton
     fun provideMemosApi(retrofit: Retrofit): MemosApi =
         retrofit.create(MemosApi::class.java)
+
+    @Provides
+    @Singleton
+    fun provideMemosMemoExtrasApi(retrofit: Retrofit): MemosMemoExtrasApi =
+        retrofit.create(MemosMemoExtrasApi::class.java)
 }

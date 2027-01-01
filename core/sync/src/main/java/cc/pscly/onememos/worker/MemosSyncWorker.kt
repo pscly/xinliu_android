@@ -49,7 +49,6 @@ import retrofit2.HttpException
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
-import java.time.Instant
 import java.util.UUID
 import kotlin.math.max
 
@@ -260,27 +259,14 @@ class MemosSyncWorker @AssistedInject constructor(
         if (originalId != null) {
             // 读取超时、鉴权失败等不能当成“没有远端改动”继续覆盖。
             remote = try {
-                memosApi.getMemo(url = MemosUrls.memo(serverBase, originalId))
+                readMemoWithRetry { memosApi.getMemo(url = MemosUrls.memo(serverBase, originalId)) }
             } catch (e: HttpException) {
                 if (e.code() != 404) throw e
                 null
             }
             if (!isSending(memo)) return
             if (remote != null) {
-                check(remote.name == originalId) { "返回的记录与请求不一致" }
-                val updated = parseEpochMillis(remote.updateTime) ?: parseEpochMillis(remote.displayTime)
-                    ?: parseEpochMillis(remote.createTime)
-                if (updated != null && updated > memo.updatedAt) {
-                    // 保留一条时间线记录。仅有本地差异时保存可恢复历史，和接受远端在同一事务完成。
-                    val applied = memoDao.applyRemoteIfCurrent(
-                        expected = memo,
-                        remote = remote.toMemoEntity(existing = memo),
-                        attachments = remote.toAttachmentEntities(memo.uuid, current.attachments),
-                        version = localVersionIfNeeded(current, remote),
-                    )
-                    if (!applied) memoDao.finishSync(memo.uuid, SyncStatus.DIRTY, null)
-                    return
-                }
+                if (acceptNewerRemote(memoDao, current, remote)) return
             }
 
             // 服务端已有同一正文和属性，无须 PATCH 刷新时间戳；置顶、可见性及归档变更仍需写入。
@@ -404,19 +390,13 @@ class MemosSyncWorker @AssistedInject constructor(
                 pinned = memo.pinned,
                 location = location,
             )
-        val url = MemosUrls.createMemo(serverBase)
-        if (location == null) {
-            return memosApi.createMemo(url = url, memo = request)
-        }
-        return try {
-            memosApi.createMemo(url = url, memo = request)
-        } catch (e: HttpException) {
-            // 超时或 5xx 时服务端可能已经创建成功，只有明确的参数拒绝才允许降级重发。
-            if (e.code() != 400 && e.code() != 422) throw e
-            // 兼容 <0.31 的服务端：protojson 可能因未知字段 location 直接报错。
-            // 去掉 location 重试一次，避免“多带一个字段”把整条笔记同步卡死。
-            memosApi.createMemo(url = url, memo = request.copy(location = null))
-        }
+        return createMemoWithReceipt(
+            api = memosApi,
+            serverBase = serverBase,
+            localUuid = memo.uuid,
+            creator = settingsRepository.settings.first().currentUserCreator,
+            body = request,
+        )
     }
 
     private suspend fun updateMemoOnServer(
@@ -759,9 +739,6 @@ class MemosSyncWorker @AssistedInject constructor(
         return "$reason：$safeName（$mimeType，大小 $sizePart，上限 $maxPart）"
     }
 
-    private fun parseEpochMillis(raw: String?): Long? =
-        runCatching { if (raw.isNullOrBlank()) null else Instant.parse(raw).toEpochMilli() }.getOrNull()
-
     /**
      * 增量拉取：按 `update_time desc` 逐页拉取并落库。
      *
@@ -817,7 +794,7 @@ class MemosSyncWorker @AssistedInject constructor(
     }
 
     companion object {
-        private val syncMutex = Mutex()
+        internal val syncMutex = Mutex()
         const val UNIQUE_WORK_NAME = "one_memos_sync"
         const val TAG = "one_memos_sync"
         const val FULL_RESYNC_TAG = "one_memos_sync_full_resync"

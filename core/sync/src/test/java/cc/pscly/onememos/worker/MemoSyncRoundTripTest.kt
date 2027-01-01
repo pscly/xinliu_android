@@ -33,6 +33,7 @@ import cc.pscly.onememos.domain.tag.TagStat
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -302,5 +303,80 @@ class MemoSyncRoundTripTest {
         assertTrue(dao.listMemosNeedingSync().isEmpty())
         repository.updateMemoDraft(local.uuid, "改过正文", emptyList())
         assertEquals(22.2, dao.getMemoEntity(local.uuid)?.locationLatitude)
+    }
+
+    @Test fun fullPullRetainsLocalFileReferencesAndRowIdentity() = runBlocking {
+        val file = MemoAttachmentEntity(
+            memoUuid = local.uuid, localUri = "content://test/image", cacheUri = "file:///cached",
+            remoteName = "attachments/one", filename = "one.png", mimeType = "image/png", createdAt = 111,
+        )
+        dao.upsertMemoWithAttachments(local.copy(syncStatus = SyncStatus.SYNCED), listOf(file))
+        val old = dao.getMemo(local.uuid)!!.attachments.single()
+        val dto = remote.copy(content = "更新正文", attachments = listOf(
+            AttachmentDto(name = file.remoteName, filename = file.filename, type = file.mimeType),
+        ))
+        assertTrue(upsertRemoteMemoFromDtoIfSafe(dto, dao, CreatorState("users/1")) {})
+        val row = dao.getMemo(local.uuid)!!
+        assertEquals("更新正文", row.memo.content)
+        assertEquals(old, row.attachments.single())
+        assertTrue(dao.localVersions(local.uuid).isEmpty())
+        assertTrue(!upsertRemoteMemoFromDtoIfSafe(dto, dao, CreatorState("users/1")) {})
+    }
+
+    @Test fun timeoutAfterServerCommitRecoversByRequestedIdWithoutCreatingAgain() = runBlocking {
+        val id = "e01c3531-ae90-4d55-8e55-f4c31640f3db"
+        dao.upsertMemo(local.copy(uuid = id, serverId = null))
+        remote = remote.copy(name = "memos/$id")
+        duringCreate = { throw java.net.SocketTimeoutException("已提交，响应超时") }
+        assertEquals(ListenableWorker.Result.success(), sync())
+        val result = dao.getMemoEntity(id)!!
+        assertEquals(remote.name, result.serverId)
+        assertEquals(SyncStatus.SYNCED, result.syncStatus)
+        sync()
+        assertEquals(1, calls.count { it == "createMemo" })
+        assertEquals(1, calls.count { it == "getMemo" })
+    }
+
+    @Test fun ambiguousUploadNeverAdoptsAnotherUsersMemo() = runBlocking {
+        val id = "e01c3531-ae90-4d55-8e55-f4c31640f3db"
+        dao.upsertMemo(local.copy(uuid = id, serverId = null))
+        remote = remote.copy(name = "memos/$id", creator = "users/2")
+        duringCreate = { throw java.net.SocketTimeoutException("响应超时") }
+        assertEquals(ListenableWorker.Result.retry(), sync())
+        val memo = dao.getMemoEntity(id)!!
+        assertEquals(null, memo.serverId)
+        assertEquals(SyncStatus.FAILED, memo.syncStatus)
+        assertEquals(listOf("createMemo", "getMemo"), calls)
+    }
+
+    @Test fun oneTimedOutReadIsRetriedBeforeAnyWrite() = runBlocking {
+        dao.upsertMemo(local.copy(updatedAt = 2000))
+        duringGet = { if (calls.size == 1) throw java.net.SocketTimeoutException("读超时") }
+        assertEquals(ListenableWorker.Result.success(), sync())
+        assertEquals(listOf("getMemo", "getMemo", "listMemos"), calls)
+        assertEquals(SyncStatus.SYNCED, dao.getMemoEntity(local.uuid)?.syncStatus)
+    }
+
+    @Test fun consecutiveReadTimeoutsDoNotEnableWrites() = runBlocking {
+        dao.upsertMemo(local)
+        duringGet = { throw java.net.SocketTimeoutException("读超时") }
+        assertEquals(ListenableWorker.Result.retry(), sync())
+        assertEquals(listOf("getMemo", "getMemo"), calls)
+        assertEquals(SyncStatus.FAILED, dao.getMemoEntity(local.uuid)?.syncStatus)
+    }
+
+    @Test fun conflictResponseOnlyRecoversMatchingBody() = runBlocking {
+        val id = "e01c3531-ae90-4d55-8e55-f4c31640f3db"
+        dao.upsertMemo(local.copy(uuid = id, serverId = null))
+        remote = remote.copy(name = "memos/$id", content = "不同正文")
+        duringCreate = { throw retrofit2.HttpException(retrofit2.Response.error<Any>(409, "".toResponseBody())) }
+        sync()
+        assertEquals(null, dao.getMemoEntity(id)?.serverId)
+        assertEquals(SyncStatus.FAILED, dao.getMemoEntity(id)?.syncStatus)
+        assertEquals(listOf("createMemo", "getMemo"), calls)
+        remote = remote.copy(content = local.content)
+        assertEquals(ListenableWorker.Result.success(), sync())
+        assertEquals(remote.name, dao.getMemoEntity(id)?.serverId)
+        assertEquals(SyncStatus.SYNCED, dao.getMemoEntity(id)?.syncStatus)
     }
 }

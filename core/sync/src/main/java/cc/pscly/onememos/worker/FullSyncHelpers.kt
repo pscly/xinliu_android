@@ -70,13 +70,15 @@ internal suspend fun refreshFromServerFull(
             }
 
             val response =
-                memosApi.listMemos(
-                    url = MemosUrls.listMemos(serverBase),
-                    pageSize = 500,
-                    pageToken = pageToken,
-                    state = state,
-                    orderBy = "name asc",
-                )
+                readMemoWithRetry {
+                    memosApi.listMemos(
+                        url = MemosUrls.listMemos(serverBase),
+                        pageSize = 500,
+                        pageToken = pageToken,
+                        state = state,
+                        orderBy = "name asc",
+                    )
+                }
 
             for (dto in response.memos) {
                 upsertRemoteMemoFromDtoIfSafe(
@@ -205,7 +207,7 @@ internal suspend fun upsertRemoteMemoFromDtoIfSafe(
  *
  * 只在**能确定完全一致**时返回 true（宁可多写一次，也不能漏掉真实变化）：
  * - 更新时间、正文、状态、可见性、置顶、位置全部相同；
- * - 附件集合按 remoteName 完全一致。
+ * - 附件的远端编号及排列顺序完全一致。
  */
 private fun isRemoteUnchanged(
     local: MemoEntity,
@@ -221,9 +223,26 @@ private fun isRemoteUnchanged(
     if (local.locationLatitude != dto.location?.latitude) return false
     if (local.locationLongitude != dto.location?.longitude) return false
 
-    val remoteNames = dto.attachments.orEmpty().mapNotNull { it.name }.sorted()
-    val localNames = localAttachments.mapNotNull { it.remoteName }.sorted()
+    val remoteNames = dto.attachments.orEmpty().mapNotNull { it.name }
+    val localNames = localAttachments.sortedBy { it.sortOrder }.mapNotNull { it.remoteName }
     return remoteNames == localNames
+}
+
+/** 服务端较新时，在同一事务接受主记录、保留本机差异。返回 true 后不可再发送旧快照。 */
+internal suspend fun acceptNewerRemote(dao: MemoDao, current: MemoWithAttachments, remote: MemoDto): Boolean {
+    val memo = current.memo
+    check(remote.name != null && remote.name == memo.serverId) { "返回的记录与请求不一致" }
+    val updated = parseEpochMillis(remote.updateTime) ?: parseEpochMillis(remote.displayTime)
+        ?: parseEpochMillis(remote.createTime) ?: return false
+    if (updated <= memo.updatedAt) return false
+    val applied = dao.applyRemoteIfCurrent(
+        expected = memo,
+        remote = remote.toMemoEntity(existing = memo),
+        attachments = remote.toAttachmentEntities(memo.uuid, current.attachments),
+        version = localVersionIfNeeded(current, remote),
+    )
+    if (!applied) dao.finishSync(memo.uuid, SyncStatus.DIRTY, null)
+    return true
 }
 
 /**
@@ -277,15 +296,17 @@ internal fun MemoDto.toAttachmentEntities(
 ): List<MemoAttachmentEntity> =
     attachments.orEmpty().mapIndexedNotNull { index, a ->
         val remoteName = a.name ?: return@mapIndexedNotNull null
-        val existing = existingAttachments?.firstOrNull { it.remoteName == remoteName }
+        // 服务器确认过的同一附件保留本地来源、缓存和行标识。不同文件不沿用旧引用。
+        val existing = existingAttachments?.firstOrNull { it.memoUuid == memoUuid && it.remoteName == remoteName }
         MemoAttachmentEntity(
+            id = existing?.id ?: 0L,
             memoUuid = memoUuid,
-            localUri = null,
+            localUri = existing?.localUri,
             cacheUri = existing?.cacheUri,
             remoteName = remoteName,
-            filename = a.filename,
-            mimeType = a.type,
-            createdAt = parseEpochMillis(a.createTime) ?: System.currentTimeMillis(),
+            filename = a.filename ?: existing?.filename,
+            mimeType = a.type ?: existing?.mimeType,
+            createdAt = existing?.createdAt ?: parseEpochMillis(a.createTime) ?: System.currentTimeMillis(),
             sortOrder = index,
         )
     }

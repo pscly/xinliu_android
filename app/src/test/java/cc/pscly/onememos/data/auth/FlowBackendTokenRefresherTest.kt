@@ -145,6 +145,30 @@ class FlowBackendTokenRefresherTest {
         assertEquals("https://me.pscly.net/", repository.snapshot.serverUrl)
     }
 
+    @Test
+    fun repeatedForegroundAfterTlsFailureWaitsBeforeRetryWithoutChangingTheSession() = runBlocking {
+        val initial = AppSettings(
+            loginMode = LoginMode.BACKEND, token = "current", currentUserCreator = "users/1",
+            serverUrl = "https://me.pscly.net/",
+        )
+        val repository = FakeSettingsRepository(initial)
+        val storage = FlowBackendCredentialStorage(context).apply { clear(); set("test", "test") }
+        var attempts = 0
+        val backend = object : FlowBackendApi by FakeFlowBackendApi(Response.success(FlowAuthResponse())) {
+            override suspend fun login(body: FlowAuthRequest): Response<FlowAuthResponse> {
+                attempts++
+                throw javax.net.ssl.SSLHandshakeException("测试网络中断")
+            }
+        }
+        val refresher = FlowBackendTokenRefresher(repository, backend, storage, MemosCurrentUserResolver(RecordingMemosApi()))
+        repeat(3) { refresher.refreshIfPossible() }
+        assertEquals(1, attempts)
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(61))
+        refresher.refreshIfPossible()
+        assertEquals(2, attempts)
+        assertEquals(initial, repository.snapshot)
+    }
+
     private class FakeFlowBackendApi(
         private val response: Response<FlowAuthResponse>,
     ) : FlowBackendApi {
