@@ -7,7 +7,7 @@ import kotlin.math.min
 /**
  * 用于同步冲突决策的正文关系。
  *
- * 这个判断只用于决定是否需要保留本地恢复副本，不能代替用户对正文的最终取舍。
+ * 这个判断只用于决定是否需要保留本地版本，不能代替用户对正文的最终取舍。
  */
 enum class MemoTextRelation {
     SAME,
@@ -21,6 +21,7 @@ object MemoTextSimilarity {
     private val HORIZONTAL_WHITESPACE = Regex("[ \\t]+")
 
     fun relation(left: String, right: String): MemoTextRelation {
+        if (left == right) return MemoTextRelation.SAME
         val normalizedLeft = normalize(left)
         val normalizedRight = normalize(right)
         if (normalizedLeft == normalizedRight) return MemoTextRelation.SAME
@@ -50,11 +51,14 @@ object MemoTextSimilarity {
     internal fun normalize(value: String): String {
         val normalized = Normalizer.normalize(value, Normalizer.Form.NFKC)
         return normalized
+            .replace("\uFEFF", "")
+            .replace("\u200B", "")
             .replace("\r\n", "\n")
             .replace('\r', '\n')
             .lineSequence()
             .map { line -> line.trimEnd(' ', '\t').replace(HORIZONTAL_WHITESPACE, " ") }
             .joinToString("\n")
+            .trim()
     }
 
     private fun levenshteinSimilarity(left: String, right: String): Double {
@@ -76,23 +80,18 @@ object MemoTextSimilarity {
     }
 
     private fun longTextSimilarity(left: String, right: String, lengthRatio: Double): Double {
-        val leftGrams = trigrams(left)
-        val rightGrams = trigrams(right)
-        val unionSize = (leftGrams + rightGrams).size
-        val jaccard =
-            if (unionSize == 0) 0.0 else leftGrams.intersect(rightGrams).size.toDouble() / unionSize.toDouble()
-
+        // 长文先看共同首尾，再比较对齐的字符。避免为每个三元组分配临时字符串和哈希集合。
         val prefix = commonPrefixLength(left, right)
         val suffix = commonSuffixLength(left, right, prefix)
-        val edgeCoverage = (prefix + suffix).toDouble() / max(left.length, right.length).toDouble()
-        return jaccard * 0.2 + edgeCoverage * 0.65 + lengthRatio * 0.15
-    }
-
-    private fun trigrams(value: String): Set<String> {
-        if (value.length < 3) return setOf(value)
-        return buildSet(value.length - 2) {
-            for (index in 0..value.length - 3) add(value.substring(index, index + 3))
+        val longest = max(left.length, right.length)
+        val shortest = min(left.length, right.length)
+        val edge = prefix + suffix
+        if (edge.toDouble() / longest >= SIMILARITY_THRESHOLD) return 1.0
+        var aligned = 0
+        for (index in prefix until shortest - suffix) {
+            if (left[index] == right[index]) aligned++
         }
+        return (edge + aligned).toDouble() / shortest * lengthRatio
     }
 
     private fun commonPrefixLength(left: String, right: String): Int {

@@ -14,6 +14,7 @@ object MemosUrls {
     private const val API_PREFIX = "api/v1"
 
     // 默认 Memos 服务器（普通用户无感使用；仅开发者模式2允许自定义服务器）。
+    const val LEGACY_MEMOS_SERVER_URL: String = "https://me.pscly.cc/"
     const val DEFAULT_MEMOS_SERVER_URL: String = "https://me.pscly.net/"
 
     /**

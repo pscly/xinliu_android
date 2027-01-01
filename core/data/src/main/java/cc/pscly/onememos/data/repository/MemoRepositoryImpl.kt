@@ -3,20 +3,30 @@ package cc.pscly.onememos.data.repository
 import cc.pscly.onememos.core.database.dao.MemoDao
 import cc.pscly.onememos.core.database.entity.MemoAttachmentEntity
 import cc.pscly.onememos.core.database.entity.MemoEntity
+import cc.pscly.onememos.core.database.model.MemoWithAttachments
 import cc.pscly.onememos.data.mapper.toDomain
 import cc.pscly.onememos.domain.derived.MemoDerivedFieldsDeriver
 import cc.pscly.onememos.domain.model.Memo
 import cc.pscly.onememos.domain.model.MemoAttachmentDraft
+import cc.pscly.onememos.domain.model.MemoLocalVersion
 import cc.pscly.onememos.domain.model.MemoLocation
 import cc.pscly.onememos.domain.model.MemoServerState
+import cc.pscly.onememos.domain.model.MemoSyncConflict
 import cc.pscly.onememos.domain.model.MemoVisibility
 import cc.pscly.onememos.domain.model.SyncStatus
-import cc.pscly.onememos.domain.model.MemoSyncConflict
+import cc.pscly.onememos.domain.repository.MemoBrowseScope
 import cc.pscly.onememos.domain.repository.MemoRepository
 import cc.pscly.onememos.domain.repository.SettingsRepository
 import cc.pscly.onememos.domain.sync.SyncScheduler
+import cc.pscly.onememos.domain.tag.TagStat
+import cc.pscly.onememos.domain.util.MemoTextRelation
+import com.google.gson.Gson
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import java.util.UUID
 import javax.inject.Inject
@@ -26,6 +36,8 @@ class MemoRepositoryImpl @Inject constructor(
     private val settingsRepository: SettingsRepository,
     private val syncScheduler: SyncScheduler,
 ) : MemoRepository {
+    private val versionJson by lazy { Gson() }
+
     private suspend fun defaultVisibilityForNewMemo(): MemoVisibility {
         val settings = settingsRepository.settings.first()
         // 未开启开发者模式2时，默认统一提交到“工作区”（PROTECTED），并且不暴露可见性选项。
@@ -41,6 +53,30 @@ class MemoRepositoryImpl @Inject constructor(
             SyncStatus.DIRTY
         }
     }
+
+    override fun observeTagStats(limit: Int?): Flow<List<TagStat>> =
+        memoDao.observeVisibleTagStats(settingsRepository, limit)
+
+    override fun observeFoldedCopies(scope: MemoBrowseScope): Flow<Map<String, MemoServerState>> {
+        if (scope == MemoBrowseScope.LocalOnly) return flowOf(emptyMap())
+        return memoDao.observeLegacyPairs(scope == MemoBrowseScope.All, (scope as? MemoBrowseScope.Creator)?.creator.orEmpty())
+            .distinctUntilChanged()
+            .map { pairs -> pairs.filter { it.isDuplicate() }.associate { it.uuid to it.serverState } }
+            .flowOn(Dispatchers.Default)
+    }
+
+    override suspend fun localVersions(uuid: String): List<MemoLocalVersion> =
+        memoDao.localVersions(uuid).map { version ->
+            MemoLocalVersion(
+                content = version.content,
+                editedAt = version.editedAt,
+                similar = version.relation == MemoTextRelation.SIMILAR.name,
+                attachments = versionJson.fromJson(version.attachmentsJson, Array<MemoAttachmentDraft>::class.java).toList(),
+            )
+        }
+
+    override fun observeVersionMemoUuids(): Flow<Set<String>> =
+        memoDao.observeVersionMemoUuids().map { it.toSet() }
 
     override fun observeMemos(): Flow<List<Memo>> =
         memoDao.observeMemos().map { list -> list.map { it.toDomain() } }
@@ -73,86 +109,62 @@ class MemoRepositoryImpl @Inject constructor(
         return memoDao.getMemoByServerId(id)?.toDomain()
     }
 
-    override suspend fun archiveMemo(uuid: String) {
-        val existing = memoDao.getMemo(uuid)?.memo ?: return
-        val now = System.currentTimeMillis()
-        memoDao.upsertMemo(
-            existing.copy(
-                serverState = MemoServerState.ARCHIVED,
-                updatedAt = now,
-                syncStatus = nextSyncStatus(existing.serverId),
-                lastSyncError = null,
-            ),
-        )
-        syncScheduler.requestSync()
+    /** 旧版恢复记录即使修改正文、归档或置顶也只能由明确的上传操作解除保护。 */
+    private suspend fun edit(
+        uuid: String,
+        keepTime: Boolean = false,
+        requireExisting: Boolean = false,
+        transform: (MemoWithAttachments) -> MemoWithAttachments,
+    ) {
+        val unboundStatus = nextSyncStatus(null)
+        var schedule = false
+        val changed = memoDao.editMemo(uuid, requireExisting) { before ->
+            val after = transform(before)
+            if (after == before) return@editMemo before
+            val existing = before.memo
+            val protected = MemoSyncConflict.isPending(existing.lastSyncError)
+            schedule = !protected
+            after.copy(
+                memo = after.memo.copy(
+                    updatedAt = if (keepTime) existing.updatedAt else System.currentTimeMillis(),
+                    syncStatus = when {
+                        protected -> SyncStatus.FAILED
+                        existing.serverId.isNullOrBlank() -> unboundStatus
+                        else -> SyncStatus.DIRTY
+                    },
+                    lastSyncError = existing.lastSyncError.takeIf { protected },
+                ),
+            )
+        }
+        if (changed && schedule) syncScheduler.requestSync()
     }
 
-    override suspend fun unarchiveMemo(uuid: String) {
-        val existing = memoDao.getMemo(uuid)?.memo ?: return
-        val now = System.currentTimeMillis()
-        memoDao.upsertMemo(
-            existing.copy(
-                serverState = MemoServerState.NORMAL,
-                updatedAt = now,
-                syncStatus = nextSyncStatus(existing.serverId),
-                lastSyncError = null,
-            ),
+    override suspend fun archiveMemo(uuid: String) =
+        edit(uuid) { it.copy(memo = it.memo.copy(serverState = MemoServerState.ARCHIVED)) }
+
+    override suspend fun unarchiveMemo(uuid: String) =
+        edit(uuid) { it.copy(memo = it.memo.copy(serverState = MemoServerState.NORMAL)) }
+
+    override suspend fun setPinned(uuid: String, pinned: Boolean) =
+        edit(uuid) { it.copy(memo = it.memo.copy(pinned = pinned)) }
+
+    private fun MemoEntity.withText(text: String): MemoEntity {
+        if (text == content) return this
+        val derived = MemoDerivedFieldsDeriver.derive(text)
+        return copy(
+            content = text,
+            plainPreview = derived.plainPreview,
+            tagsText = derived.tagsText,
+            derivedVersion = derived.derivedVersion,
+            derivedAt = derived.derivedAt,
         )
-        syncScheduler.requestSync()
     }
 
-    override suspend fun setPinned(uuid: String, pinned: Boolean) {
-        val existing = memoDao.getMemo(uuid)?.memo ?: return
-        if (existing.pinned == pinned) return
-        val now = System.currentTimeMillis()
-        memoDao.upsertMemo(
-            existing.copy(
-                pinned = pinned,
-                updatedAt = now,
-                syncStatus = nextSyncStatus(existing.serverId),
-                lastSyncError = null,
-            ),
-        )
-        syncScheduler.requestSync()
-    }
+    override suspend fun updateMemoContent(uuid: String, content: String) =
+        edit(uuid) { it.copy(memo = it.memo.withText(content)) }
 
-    override suspend fun updateMemoContent(uuid: String, content: String) {
-        val existing = memoDao.getMemo(uuid)?.memo ?: return
-        val now = System.currentTimeMillis()
-        val derived = MemoDerivedFieldsDeriver.derive(content = content, now = now)
-        memoDao.upsertMemo(
-            existing.copy(
-                content = content,
-                plainPreview = derived.plainPreview,
-                tagsText = derived.tagsText,
-                derivedVersion = derived.derivedVersion,
-                derivedAt = derived.derivedAt,
-                updatedAt = now,
-                syncStatus = nextSyncStatus(existing.serverId),
-                lastSyncError = null,
-            ),
-        )
-        syncScheduler.requestSync()
-    }
-
-    override suspend fun updateMemoContentSilent(uuid: String, content: String) {
-        val existing = memoDao.getMemo(uuid)?.memo ?: return
-        val now = System.currentTimeMillis()
-        val derived = MemoDerivedFieldsDeriver.derive(content = content, now = now)
-        memoDao.upsertMemo(
-            existing.copy(
-                content = content,
-                plainPreview = derived.plainPreview,
-                tagsText = derived.tagsText,
-                derivedVersion = derived.derivedVersion,
-                derivedAt = derived.derivedAt,
-                // 保持 updatedAt，避免关系注释写/剥把随笔顶到时间线顶部（ADR 0013）。
-                syncStatus = nextSyncStatus(existing.serverId),
-                lastSyncError = null,
-            ),
-        )
-        syncScheduler.requestSync()
-    }
+    override suspend fun updateMemoContentSilent(uuid: String, content: String) =
+        edit(uuid, keepTime = true) { it.copy(memo = it.memo.withText(content)) }
 
     override suspend fun createLocalMemo(
         content: String,
@@ -208,134 +220,48 @@ class MemoRepositoryImpl @Inject constructor(
         return uuid
     }
 
-    override suspend fun updateLocalMemo(
-        uuid: String,
-        content: String,
-        resourceUris: List<String>,
-    ) {
-        val existingWithAttachments = memoDao.getMemo(uuid)
-        val existingMemo = existingWithAttachments?.memo
-        val existingAttachments = existingWithAttachments?.attachments.orEmpty()
-
-        val createdAt = existingMemo?.createdAt ?: System.currentTimeMillis()
-        val serverId = existingMemo?.serverId
-        val serverState = existingMemo?.serverState ?: MemoServerState.NORMAL
-        val visibility = existingMemo?.visibility ?: defaultVisibilityForNewMemo()
-        val pinned = existingMemo?.pinned ?: false
-
-        val now = System.currentTimeMillis()
-        val derived = MemoDerivedFieldsDeriver.derive(content = content, now = now)
-        val memo = MemoEntity(
-            uuid = uuid,
-            serverId = serverId,
-            creator = existingMemo?.creator,
-            content = content,
-            plainPreview = derived.plainPreview,
-            tagsText = derived.tagsText,
-            derivedVersion = derived.derivedVersion,
-            derivedAt = derived.derivedAt,
-            createdAt = createdAt,
-            updatedAt = now,
-            serverState = serverState,
-            visibility = visibility,
-            pinned = pinned,
-            syncStatus = nextSyncStatus(serverId),
-            lastSyncError = null,
-        )
-
-        val attachments = resourceUris.mapIndexed { index, uri ->
-            val existing = existingAttachments.firstOrNull { it.localUri == uri }
-            MemoAttachmentEntity(
-                memoUuid = uuid,
-                localUri = uri,
-                cacheUri = existing?.cacheUri,
-                remoteName = existing?.remoteName,
-                filename = existing?.filename,
-                mimeType = existing?.mimeType,
-                createdAt = existing?.createdAt ?: now,
-                sortOrder = existing?.sortOrder ?: index,
-            )
-        }
-
-        memoDao.upsertMemoWithAttachments(memo = memo, attachments = attachments)
-        syncScheduler.requestSync()
-    }
+    override suspend fun updateLocalMemo(uuid: String, content: String, resourceUris: List<String>) =
+        updateMemoDraft(uuid, content, resourceUris.map { MemoAttachmentDraft(it, null, null, null, 0L) })
 
     override suspend fun updateMemoDraft(
         uuid: String,
         content: String,
         attachments: List<MemoAttachmentDraft>,
-    ) {
-        val existingWithAttachments = memoDao.getMemo(uuid)
-        val existingMemo = existingWithAttachments?.memo
-        val existingAttachments = existingWithAttachments?.attachments.orEmpty()
-
-        val createdAt = existingMemo?.createdAt ?: System.currentTimeMillis()
-        val serverId = existingMemo?.serverId
-        val serverState = existingMemo?.serverState ?: MemoServerState.NORMAL
-        val visibility = existingMemo?.visibility ?: defaultVisibilityForNewMemo()
-        val pinned = existingMemo?.pinned ?: false
-
+    ) = edit(uuid, requireExisting = true) { current ->
+        val ordered = current.attachments.sortedWith(
+            compareBy<MemoAttachmentEntity> { it.sortOrder }.thenBy { it.createdAt }.thenBy { it.id },
+        )
         val now = System.currentTimeMillis()
-        val derived = MemoDerivedFieldsDeriver.derive(content = content, now = now)
-        val memo =
-            MemoEntity(
-                uuid = uuid,
-                serverId = serverId,
-                creator = existingMemo?.creator,
-                content = content,
-                plainPreview = derived.plainPreview,
-                tagsText = derived.tagsText,
-                derivedVersion = derived.derivedVersion,
-                derivedAt = derived.derivedAt,
-                createdAt = createdAt,
-                updatedAt = now,
-                serverState = serverState,
-                visibility = visibility,
-                pinned = pinned,
-                syncStatus = nextSyncStatus(serverId),
-                lastSyncError = null,
-            )
-
-        val newEntities =
-            attachments.mapIndexed { index, draft ->
-                val existing =
-                    when {
-                        !draft.localUri.isNullOrBlank() -> existingAttachments.firstOrNull { it.localUri == draft.localUri }
-                        !draft.remoteName.isNullOrBlank() -> existingAttachments.firstOrNull { it.remoteName == draft.remoteName }
-                        else -> null
-                    }
-
-                MemoAttachmentEntity(
-                    memoUuid = uuid,
-                    localUri = draft.localUri,
-                    cacheUri = existing?.cacheUri,
-                    remoteName = draft.remoteName ?: existing?.remoteName,
-                    filename = draft.filename ?: existing?.filename,
-                    mimeType = draft.mimeType ?: existing?.mimeType,
-                    createdAt = draft.createdAt.takeIf { it > 0 } ?: existing?.createdAt ?: now,
-                    sortOrder = index,
-                )
+        val updated = attachments.mapIndexed { index, draft ->
+            val existing = ordered.firstOrNull {
+                (!draft.localUri.isNullOrBlank() && it.localUri == draft.localUri) ||
+                    (!draft.remoteName.isNullOrBlank() && it.remoteName == draft.remoteName)
             }
-
-        memoDao.upsertMemoWithAttachments(memo = memo, attachments = newEntities)
-        syncScheduler.requestSync()
+            MemoAttachmentEntity(
+                memoUuid = uuid,
+                localUri = draft.localUri ?: existing?.localUri,
+                cacheUri = existing?.cacheUri,
+                remoteName = existing?.remoteName ?: draft.remoteName,
+                filename = draft.filename ?: existing?.filename,
+                mimeType = draft.mimeType ?: existing?.mimeType,
+                createdAt = draft.createdAt.takeIf { it > 0 } ?: existing?.createdAt ?: now,
+                sortOrder = index,
+            )
+        }
+        // 只改正文时保留附件行及缓存，不触发删除、重插和预取。
+        val same = ordered.size == updated.size && ordered.indices.all { index ->
+            ordered[index].copy(id = 0, sortOrder = index) == updated[index]
+        }
+        current.copy(memo = current.memo.withText(content), attachments = if (same) current.attachments else updated)
     }
 
     override suspend fun retryMemoSync(uuid: String) {
-        val existing = memoDao.getMemoEntity(uuid) ?: return
-        val status = nextSyncStatus(existing.serverId)
-        memoDao.upsertMemo(
-            existing.copy(
-                syncStatus = status,
-                lastSyncError = null,
-            ),
-        )
-        // 冲突副本不会自动排队，用户明确点击后才立即尝试上传。
-        if (MemoSyncConflict.isPending(existing.lastSyncError)) {
-            syncScheduler.requestImmediateSync()
-        } else {
-            syncScheduler.requestSync()
+        val status = nextSyncStatus(null)
+        if (status == SyncStatus.LOCAL_ONLY) return
+        val changed = memoDao.editMemo(uuid) { current ->
+            if (current.memo.syncStatus != SyncStatus.FAILED) current
+            else current.copy(memo = current.memo.copy(syncStatus = SyncStatus.DIRTY, lastSyncError = null))
         }
+        if (changed) syncScheduler.requestImmediateSync()
     }
 }

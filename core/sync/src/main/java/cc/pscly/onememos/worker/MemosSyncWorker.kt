@@ -7,19 +7,21 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Base64
 import android.util.Log
+import android.webkit.MimeTypeMap
 import androidx.hilt.work.HiltWorker
-import androidx.work.CoroutineWorker
-import androidx.work.WorkerParameters
-import androidx.work.WorkManager
 import androidx.work.Constraints
-import androidx.work.NetworkType
+import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.OutOfQuotaPolicy
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import cc.pscly.onememos.core.database.dao.MemoDao
 import cc.pscly.onememos.core.database.entity.MemoAttachmentEntity
 import cc.pscly.onememos.core.database.entity.MemoEntity
+import cc.pscly.onememos.core.database.model.MemoWithAttachments
 import cc.pscly.onememos.core.network.MemosApi
 import cc.pscly.onememos.core.network.MemosCurrentUserResolver
 import cc.pscly.onememos.core.network.MemosUrls
@@ -29,18 +31,10 @@ import cc.pscly.onememos.core.network.dto.CreateMemoRequestDto
 import cc.pscly.onememos.core.network.dto.MemoDto
 import cc.pscly.onememos.core.network.dto.SetMemoAttachmentsRequestDto
 import cc.pscly.onememos.core.network.dto.UpdateMemoRequestDto
-import cc.pscly.onememos.domain.derived.MemoDerivedFieldsDeriver
-import cc.pscly.onememos.domain.model.FullSyncStage
 import cc.pscly.onememos.domain.model.FullSyncStatus
-import cc.pscly.onememos.domain.model.MemoServerState
-import cc.pscly.onememos.domain.model.MemoVisibility
 import cc.pscly.onememos.domain.model.SyncStatus
-import cc.pscly.onememos.domain.model.MemoSyncConflict
 import cc.pscly.onememos.domain.repository.CollectionsRepository
 import cc.pscly.onememos.domain.repository.SettingsRepository
-import cc.pscly.onememos.domain.util.MemoTextRelation
-import cc.pscly.onememos.domain.util.MemoTextSimilarity
-import cc.pscly.onememos.core.database.model.MemoWithAttachments
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import kotlinx.coroutines.CancellationException
@@ -48,15 +42,16 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import retrofit2.HttpException
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.time.Instant
-import kotlin.math.max
-import android.webkit.MimeTypeMap
 import java.util.UUID
+import kotlin.math.max
 
 @HiltWorker
 class MemosSyncWorker @AssistedInject constructor(
@@ -71,7 +66,10 @@ class MemosSyncWorker @AssistedInject constructor(
     private val syncWarnings = mutableListOf<String>()
     private var attachmentUploadMaxBytes: Long = 0L
 
-    override suspend fun doWork(): Result {
+    // 周期、手动和补跑使用不同任务名。整个拉取与推送串行，避免重复创建同一条随笔。
+    override suspend fun doWork(): Result = syncMutex.withLock { runOnce() }
+
+    private suspend fun runOnce(): Result {
         val settings = settingsRepository.settings.first()
         val serverBase = MemosUrls.normalizeServerBase(settings.serverUrl) ?: return Result.success()
         if (settings.token.isBlank()) return Result.success()
@@ -236,194 +234,130 @@ class MemosSyncWorker @AssistedInject constructor(
     }
 
     private suspend fun syncPending(serverBase: String) {
-        val pending = memoDao.listMemosNeedingSync()
-        for (item in pending) {
-            val originalMemo = item.memo
+        for (uuid in memoDao.pendingMemoUuids()) {
+            ensureNotStopped()
+            val current = memoDao.beginSync(uuid) ?: continue
             try {
-                // 标记“同步中”，给 UI 一个更明确的反馈（同时清空旧错误）。
-                memoDao.upsertMemo(
-                    originalMemo.copy(
-                        syncStatus = SyncStatus.SYNCING,
-                        lastSyncError = null,
-                    ),
-                )
-
-                // 重新读取（可能在上一句已更新），保证拿到最新 serverId
-                val currentBefore = memoDao.getMemo(originalMemo.uuid) ?: continue
-                val createdNow = currentBefore.memo.serverId.isNullOrBlank()
-
-                // 注意：这里用 var，因为下面可能在"远端已删除（404）"时重新创建并换 serverId。
-                var serverId =
-                    if (currentBefore.memo.serverId.isNullOrBlank()) {
-                        val created = createMemoOnServer(serverBase, currentBefore.memo)
-                        val name = created.name ?: throw IllegalStateException("服务端未返回 memo.name")
-                        val createdCreator = created.creator?.trim().orEmpty()
-                        if (createdCreator.isNotBlank()) {
-                            val currentCreator = settingsRepository.settings.first().currentUserCreator.trim()
-                            if (currentCreator.isBlank()) {
-                                settingsRepository.setCurrentUserCreator(createdCreator)
-                            }
-                        }
-
-                        // CreateMemo 成功后：只回写 serverId，不再“重键 uuid”。
-                        memoDao.upsertMemo(
-                            currentBefore.memo.copy(
-                                serverId = name,
-                                creator = created.creator ?: currentBefore.memo.creator,
-                            ),
-                        )
-
-                        runCatching {
-                            collectionsRepository.backfillMemoRefId(
-                                memoUuid = currentBefore.memo.uuid,
-                                memoServerId = name,
-                            )
-                        }
-                        name
-                    } else {
-                        currentBefore.memo.serverId
-                    }
-
-                if (serverId.isNullOrBlank()) {
-                    throw IllegalStateException("memo.serverId 为空")
-                }
-
-                // 再次读取（可能刚回写 serverId）
-                val current = memoDao.getMemo(originalMemo.uuid) ?: continue
-                // 收尾写库要用“最新的本地实体”：404 重建后 serverId 会变，
-                // 若仍用 current.memo（旧 serverId）收尾，会把新 serverId 又覆盖回已失效的旧值，
-                // 导致本地残留一条指向死 id 的记录、并在下次拉取时产生重复行。
-                var memoForFinalize = current.memo
-
-                if (!createdNow) {
-                    // 冲突处理（LWW）：若远端更新更“新”，则保留远端为主，并生成一条“冲突副本”上传为新 memo，
-                    // 避免出现“本地覆盖服务端导致远端改动丢失”。
-                    val remote =
-                        runCatching {
-                            memosApi.getMemo(url = MemosUrls.memo(serverBase, serverId))
-                        }.getOrNull()
-
-                    val remoteUpdatedAt =
-                        remote?.let {
-                            parseEpochMillis(it.updateTime) ?: parseEpochMillis(it.displayTime) ?: parseEpochMillis(it.createTime)
-                        }
-
-                    val localUpdatedAt = current.memo.updatedAt
-                    if (remote != null && remoteUpdatedAt != null && remoteUpdatedAt > localUpdatedAt) {
-                        val relation = MemoTextSimilarity.relation(current.memo.content, remote.content.orEmpty())
-                        when (conflictActionFor(relation)) {
-                            MemoConflictAction.ACCEPT_REMOTE -> {
-                                // 时间戳不同但正文相同，只接受远端元数据和附件，不创建副本。
-                                val remoteEntity = remote.toMemoEntity(existing = current.memo)
-                                val remoteAttachments =
-                                    remote.toAttachmentEntities(
-                                        memoUuid = remoteEntity.uuid,
-                                        existingAttachments = current.attachments,
-                                    )
-                                memoDao.upsertMemoWithAttachments(
-                                    memo = remoteEntity,
-                                    attachments = remoteAttachments,
-                                )
-                            }
-
-                            MemoConflictAction.KEEP_LOCAL_RECOVERY ->
-                                handleRemoteNewerConflict(
-                                    originalServerId = serverId,
-                                    local = current,
-                                    remote = remote,
-                                    remoteUpdatedAt = remoteUpdatedAt,
-                                    localUpdatedAt = localUpdatedAt,
-                                    relation = relation,
-                                )
-                        }
-                        continue
-                    }
-
-                    // 对“非新建 memo”，正常走 PATCH 更新。
-                    try {
-                        updateMemoOnServer(serverBase, current.memo)
-                    } catch (e: HttpException) {
-                        if (!shouldRecreateAfterPatchError(e.code())) throw e
-                        // 远端已删除该 memo（网页端删除，或本地残留的“冲突副本”）。
-                        // 若直接抛错，这条 DIRTY 记录会在每轮同步都 404，把整轮同步永久卡死；
-                        // 处理：清空 serverId 后按“新建”重新上传，保住本地内容。
-                        val recreated = createMemoOnServer(serverBase, current.memo.copy(serverId = null))
-                        val newName = recreated.name ?: throw IllegalStateException("服务端未返回 memo.name")
-                        val recreatedEntity =
-                            current.memo.applyRecreatedServerId(
-                                newServerId = newName,
-                                newCreator = recreated.creator,
-                            )
-                        memoDao.upsertMemo(recreatedEntity)
-                        memoForFinalize = recreatedEntity
-                        runCatching {
-                            collectionsRepository.backfillMemoRefId(
-                                memoUuid = current.memo.uuid,
-                                memoServerId = newName,
-                            )
-                        }
-                        Log.i(TAG_LOG, "PATCH 404（远端已删除），已按新建重新上传: ${current.memo.uuid} -> $newName")
-                        serverId = newName
-                    }
-                }
-
-                // 上传本地附件（若有）。注意：Room 的 @Relation 顺序不保证，因此这里按 sortOrder/createdAt 稳定排序。
-                val orderedAttachments =
-                    current.attachments.sortedWith(
-                        compareBy<MemoAttachmentEntity> { it.sortOrder }
-                            .thenBy { it.createdAt }
-                            .thenBy { it.id },
-                    )
-
-                val uploadedAttachments = uploadAttachmentsIfNeeded(serverBase, current.memo, orderedAttachments)
-
-                // 将“所有远端附件”设置回 memo（用于：新增绑定、删除绑定、以及顺序同步）。
-                // 允许 attachments 为空：用于“删除全部附件”。
-                val remoteAttachmentRefs =
-                    uploadedAttachments
-                        .mapNotNull { it.remoteName }
-                        .distinct()
-                        .map { AttachmentRefDto(name = it) }
-
-                memosApi.setMemoAttachments(
-                    url = MemosUrls.memoAttachments(serverBase, serverId),
-                    body = SetMemoAttachmentsRequestDto(
-                        name = serverId,
-                        attachments = remoteAttachmentRefs,
-                    ),
-                )
-
-                // 标记成功（用最新实体，避免把 404 重建后的新 serverId 覆盖回旧值）
-                memoDao.upsertMemo(
-                    memoForFinalize.copy(
-                        syncStatus = SyncStatus.SYNCED,
-                        lastSyncError = null,
-                    ),
-                )
+                syncOne(serverBase, current)
             } catch (e: CancellationException) {
-                throw e
-            } catch (e: HttpException) {
-                throw e
-            } catch (e: java.io.IOException) {
+                withContext(NonCancellable) { memoDao.finishSync(uuid, SyncStatus.DIRTY, null) }
                 throw e
             } catch (e: Exception) {
-                val message = e.message?.take(200) ?: "同步失败"
-                val entityToUpdate = memoDao.getMemoEntity(originalMemo.uuid) ?: originalMemo
-                memoDao.upsertMemo(
-                    entityToUpdate.copy(
-                        syncStatus = SyncStatus.FAILED,
-                        lastSyncError = message,
-                    ),
-                )
+                val decision = WorkerRetryPolicy.classify(e, runAttemptCount)
+                val message = (decision as? WorkerRetryPolicy.Decision.Classified)?.userMessage ?: "同步失败"
+                memoDao.finishSync(uuid, SyncStatus.FAILED, message)
+                if (e is HttpException || e is java.io.IOException) throw e
+                syncWarnings += message
             }
         }
     }
 
+    private suspend fun syncOne(serverBase: String, current: MemoWithAttachments) {
+        var memo = current.memo
+        val originalId = memo.serverId?.takeIf { it.isNotBlank() }
+        var remote: MemoDto? = null
+        var create = originalId == null
+        if (originalId != null) {
+            // 读取超时、鉴权失败等不能当成“没有远端改动”继续覆盖。
+            remote = try {
+                memosApi.getMemo(url = MemosUrls.memo(serverBase, originalId))
+            } catch (e: HttpException) {
+                if (e.code() != 404) throw e
+                null
+            }
+            if (!isSending(memo)) return
+            if (remote != null) {
+                check(remote.name == originalId) { "返回的记录与请求不一致" }
+                val updated = parseEpochMillis(remote.updateTime) ?: parseEpochMillis(remote.displayTime)
+                    ?: parseEpochMillis(remote.createTime)
+                if (updated != null && updated > memo.updatedAt) {
+                    // 保留一条时间线记录。仅有本地差异时保存可恢复历史，和接受远端在同一事务完成。
+                    val applied = memoDao.applyRemoteIfCurrent(
+                        expected = memo,
+                        remote = remote.toMemoEntity(existing = memo),
+                        attachments = remote.toAttachmentEntities(memo.uuid, current.attachments),
+                        version = localVersionIfNeeded(current, remote),
+                    )
+                    if (!applied) memoDao.finishSync(memo.uuid, SyncStatus.DIRTY, null)
+                    return
+                }
+            }
+
+            // 服务端已有同一正文和属性，无须 PATCH 刷新时间戳；置顶、可见性及归档变更仍需写入。
+            if (remote == null || remote.content.orEmpty() != memo.content ||
+                remote.visibility != memo.visibility.name || remote.state != memo.serverState.name ||
+                (remote.pinned ?: false) != memo.pinned
+            ) {
+                try {
+                    updateMemoOnServer(serverBase, memo)
+                } catch (e: HttpException) {
+                    if (!shouldRecreateAfterPatchError(e.code())) throw e
+                    create = true
+                }
+            }
+        }
+
+        if (create) {
+            if (!isSending(memo)) return
+            val created = createMemoOnServer(serverBase, memo.copy(serverId = null))
+            val name = created.name?.takeIf { it.isNotBlank() } ?: error("服务端未返回记录编号")
+            val creator = created.creator?.trim()?.takeIf { it.isNotBlank() }
+            // 服务器已提交，即使此时被取消也应先绑定标识，防止下一轮再次创建。
+            val bound = withContext(NonCancellable) {
+                memoDao.bindServerId(memo.uuid, memo.serverId, name, creator)
+            }
+            if (bound == 0) return
+            memo = memo.applyRecreatedServerId(name, creator)
+            if (creator != null && settingsRepository.settings.first().currentUserCreator.isBlank()) {
+                settingsRepository.setCurrentUserCreator(creator)
+            }
+            try {
+                collectionsRepository.backfillMemoRefId(memoUuid = memo.uuid, memoServerId = name)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                syncWarnings += "随笔已保存，锦囊关联待更新"
+            }
+            remote = created
+        }
+
+        val serverId = checkNotNull(memo.serverId)
+        if (!isSending(memo)) return
+        val ordered = current.attachments.sortedWith(
+            compareBy<MemoAttachmentEntity> { it.sortOrder }.thenBy { it.createdAt }.thenBy { it.id },
+        )
+        val uploaded = uploadAttachmentsIfNeeded(serverBase, memo, ordered)
+        val names = uploaded.mapNotNull { it.remoteName }.distinct()
+        val serverNames = remote?.attachments.orEmpty().mapNotNull { it.name }
+        if (names != serverNames) {
+            if (!isSending(memo)) return
+            memosApi.setMemoAttachments(
+                url = MemosUrls.memoAttachments(serverBase, serverId),
+                body = SetMemoAttachmentsRequestDto(
+                    name = serverId,
+                    attachments = names.map { AttachmentRefDto(name = it) },
+                ),
+            )
+        }
+        if (uploaded.any { !it.localUri.isNullOrBlank() && it.remoteName.isNullOrBlank() }) {
+            // 跳过的附件不可标成已同步，否则本轮回拉会将其从本机抹掉。
+            memoDao.finishSync(memo.uuid, SyncStatus.FAILED, "有本地附件未上传，请检查文件和大小限制后重试")
+            return
+        }
+        // 只确认仍在发送的快照。已变成 DIRTY 的记录留给下一轮，不覆盖新正文。
+        memoDao.finishSync(memo.uuid, SyncStatus.SYNCED, null)
+    }
+
+    private suspend fun isSending(memo: MemoEntity): Boolean =
+        memoDao.getMemoEntity(memo.uuid)?.let {
+            it.syncStatus == SyncStatus.SYNCING && it.serverId == memo.serverId &&
+                it.content == memo.content && it.updatedAt == memo.updatedAt
+        } == true
+
     private suspend fun maybeEnqueueFollowupSync(isPeriodic: Boolean, isFollowup: Boolean) {
         if (isPeriodic || isFollowup) return
 
-        val remaining = memoDao.listMemosNeedingSync()
-        if (remaining.isEmpty()) return
+        if (!memoDao.hasDirtyMemo()) return
 
         val constraints =
             Constraints.Builder()
@@ -476,9 +410,9 @@ class MemosSyncWorker @AssistedInject constructor(
         }
         return try {
             memosApi.createMemo(url = url, memo = request)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
+        } catch (e: HttpException) {
+            // 超时或 5xx 时服务端可能已经创建成功，只有明确的参数拒绝才允许降级重发。
+            if (e.code() != 400 && e.code() != 422) throw e
             // 兼容 <0.31 的服务端：protojson 可能因未知字段 location 直接报错。
             // 去掉 location 重试一次，避免“多带一个字段”把整条笔记同步卡死。
             memosApi.createMemo(url = url, memo = request.copy(location = null))
@@ -505,92 +439,6 @@ class MemosSyncWorker @AssistedInject constructor(
             url = MemosUrls.memo(serverBase, serverId),
             updateMask = updateMask,
             memo = request,
-        )
-    }
-
-    private suspend fun handleRemoteNewerConflict(
-        originalServerId: String,
-        local: MemoWithAttachments,
-        remote: MemoDto,
-        remoteUpdatedAt: Long,
-        localUpdatedAt: Long,
-        relation: MemoTextRelation,
-    ) {
-        val localMemo = local.memo
-
-        // 1) 先把本地改动以“恢复副本”保存在本地。相似和真实差异都不能静默丢失，
-        //    但也不能在用户确认前自动上传，避免服务端被重复副本污染。
-        val conflictUuid = UUID.randomUUID().toString()
-        val now = System.currentTimeMillis()
-        val relationLabel =
-            when (relation) {
-                MemoTextRelation.SIMILAR -> "远端正文与本地正文相近"
-                MemoTextRelation.DIFFERENT -> "远端正文与本地正文不同"
-                MemoTextRelation.SAME -> "远端正文与本地正文相同"
-            }
-
-        val conflictContent =
-            buildString {
-                appendLine("【本地恢复副本】原记录：$originalServerId")
-                appendLine("本地编辑时间：${Instant.ofEpochMilli(localUpdatedAt)}")
-                appendLine("服务器更新时间：${Instant.ofEpochMilli(remoteUpdatedAt)}")
-                appendLine("判断：$relationLabel")
-                appendLine()
-                append(localMemo.content)
-            }
-        val derived = MemoDerivedFieldsDeriver.derive(content = conflictContent, now = now)
-
-        val conflictMemo =
-            MemoEntity(
-                uuid = conflictUuid,
-                serverId = null,
-                creator = localMemo.creator,
-                content = conflictContent,
-                plainPreview = derived.plainPreview,
-                tagsText = derived.tagsText,
-                derivedVersion = derived.derivedVersion,
-                derivedAt = derived.derivedAt,
-                createdAt = now,
-                updatedAt = now,
-                serverState = localMemo.serverState,
-                visibility = localMemo.visibility,
-                pinned = localMemo.pinned,
-                syncStatus = SyncStatus.FAILED,
-                lastSyncError =
-                    "${MemoSyncConflict.ERROR_PREFIX}$relationLabel，已保留本地版本。确认后可上传本地版本。",
-            )
-
-        val localOnlyAttachments =
-            local.attachments
-                .filter { !it.localUri.isNullOrBlank() }
-                .sortedWith(
-                    compareBy<MemoAttachmentEntity> { it.sortOrder }
-                        .thenBy { it.createdAt }
-                        .thenBy { it.id },
-                )
-                .mapIndexed { index, a ->
-                    a.copy(
-                        id = 0,
-                        memoUuid = conflictUuid,
-                        // 恢复副本等待用户确认后再上传，这里强制视为本地附件，避免复用旧 remoteName。
-                        cacheUri = null,
-                        remoteName = null,
-                        sortOrder = index,
-                    )
-                }
-
-        memoDao.upsertMemoWithAttachments(memo = conflictMemo, attachments = localOnlyAttachments)
-
-        // 2) 远端更新较新：回滚本地原记录为远端版本，避免覆盖服务端。
-        val entity = remote.toMemoEntity(existing = localMemo)
-        val attachmentEntities =
-            remote.toAttachmentEntities(
-                memoUuid = entity.uuid,
-                existingAttachments = local.attachments,
-            )
-        memoDao.upsertMemoWithAttachments(
-            memo = entity,
-            attachments = attachmentEntities,
         )
     }
 
@@ -745,7 +593,10 @@ class MemosSyncWorker @AssistedInject constructor(
                     filename = created.filename ?: usedFilename,
                     mimeType = created.type ?: usedMimeType,
                 )
-            memoDao.upsertAttachments(listOf(newEntity))
+            // 编辑中已移除的附件不能被上传响应重新插回。
+            memoDao.bindUploadedAttachment(
+                attachment.id, memo.uuid, attachment.localUri, remoteName, newEntity.filename, newEntity.mimeType,
+            )
             updated[index] = newEntity
         }
         return updated
@@ -966,6 +817,7 @@ class MemosSyncWorker @AssistedInject constructor(
     }
 
     companion object {
+        private val syncMutex = Mutex()
         const val UNIQUE_WORK_NAME = "one_memos_sync"
         const val TAG = "one_memos_sync"
         const val FULL_RESYNC_TAG = "one_memos_sync_full_resync"

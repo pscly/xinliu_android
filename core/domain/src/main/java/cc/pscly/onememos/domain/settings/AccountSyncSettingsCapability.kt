@@ -47,6 +47,8 @@ data class AccountSyncSettingsSnapshot(
     val commandInFlight: AccountSyncSettingsCommand?,
     /** 是否允许网络使用 IPv6（默认关闭：只走 IPv4，规避 IPv6 路由不通导致同步卡死）。 */
     val ipv6Enabled: Boolean = false,
+    /** 仅登录后且使用内置地址才提供切换。自定义地址不显示。 */
+    val cdnEnabled: Boolean? = null,
 )
 
 sealed interface AccountSyncSettingsCommand {
@@ -65,6 +67,8 @@ sealed interface AccountSyncSettingsCommand {
     data class AcknowledgeFullResyncCompletion(
         val completionId: String,
     ) : AccountSyncSettingsCommand
+
+    data class SetCdnEnabled(val enabled: Boolean) : AccountSyncSettingsCommand
 
     /** 切换 IPv6 开关（默认关闭）。 */
     data class SetIpv6Enabled(

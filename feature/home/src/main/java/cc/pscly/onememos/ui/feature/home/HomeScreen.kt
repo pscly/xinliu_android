@@ -5,68 +5,75 @@ package cc.pscly.onememos.ui.feature.home
 import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.background
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
 import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddTask
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxState
 import androidx.compose.material3.SwipeToDismissBoxValue
-import androidx.compose.material3.rememberSwipeToDismissBoxState
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -78,9 +85,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -89,32 +99,28 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.semantics.traversalIndex
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
-import kotlinx.coroutines.delay
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.material3.Surface
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.statusBars
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.paging.LoadState
 import androidx.paging.compose.collectAsLazyPagingItems
 import cc.pscly.onememos.core.network.MemosUrls
 import cc.pscly.onememos.domain.derived.MarkdownDeriver
+import cc.pscly.onememos.domain.model.GlobalSyncState
+import cc.pscly.onememos.domain.model.ListLayout
 import cc.pscly.onememos.domain.model.Memo
 import cc.pscly.onememos.domain.model.MemoServerState
+import cc.pscly.onememos.domain.model.SwipeAction
+import cc.pscly.onememos.domain.model.SyncStatus
+import cc.pscly.onememos.domain.model.ThemeDensity
+import cc.pscly.onememos.domain.tag.TagExtractor
+import cc.pscly.onememos.navigation.memoSharedBounds
 import cc.pscly.onememos.ui.component.InkCard
 import cc.pscly.onememos.ui.component.InkEmpty
 import cc.pscly.onememos.ui.component.InkError
@@ -125,30 +131,24 @@ import cc.pscly.onememos.ui.component.SealButton
 import cc.pscly.onememos.ui.component.SealIconButton
 import cc.pscly.onememos.ui.component.TagChip
 import cc.pscly.onememos.ui.component.TagFilterBottomSheet
-import cc.pscly.onememos.domain.tag.TagExtractor
-import cc.pscly.onememos.domain.model.SyncStatus
-import cc.pscly.onememos.domain.model.GlobalSyncState
-import cc.pscly.onememos.domain.model.ListLayout
-import cc.pscly.onememos.domain.model.SwipeAction
-import cc.pscly.onememos.domain.model.ThemeDensity
-import coil.compose.AsyncImage
-import coil.request.ImageRequest
-import cc.pscly.onememos.ui.util.DateTimeFormatter
-import cc.pscly.onememos.ui.util.AutoTagLineHider
-import cc.pscly.onememos.ui.util.OneMemosHaptics
-import cc.pscly.onememos.ui.util.rememberOneMemosHaptics
-import cc.pscly.onememos.ui.theme.InkSpacing
 import cc.pscly.onememos.ui.theme.InkBorder
 import cc.pscly.onememos.ui.theme.InkShape
+import cc.pscly.onememos.ui.theme.InkSpacing
 import cc.pscly.onememos.ui.theme.LocalThemeDensity
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.distinctUntilChanged
+import cc.pscly.onememos.ui.theme.PaperInkAlertDialog
 import cc.pscly.onememos.ui.theme.PaperInkModalBottomSheet
 import cc.pscly.onememos.ui.theme.PaperInkSnackbarHost
 import cc.pscly.onememos.ui.theme.PaperInkTopAppBar
-import cc.pscly.onememos.navigation.memoSharedBounds
-import cc.pscly.onememos.ui.theme.PaperInkAlertDialog
+import cc.pscly.onememos.ui.util.AutoTagLineHider
+import cc.pscly.onememos.ui.util.DateTimeFormatter
+import cc.pscly.onememos.ui.util.OneMemosHaptics
+import cc.pscly.onememos.ui.util.rememberOneMemosHaptics
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 
 @Composable
 fun HomeScreen(
@@ -165,6 +165,8 @@ fun HomeScreen(
     val favoritedMemoUuids by viewModel.favoritedMemoUuids.collectAsStateWithLifecycle()
     val globalSyncState by viewModel.globalSyncState.collectAsStateWithLifecycle()
     val batchBusy by viewModel.batchBusy.collectAsStateWithLifecycle()
+    val foldedCopies by viewModel.foldedCopies.collectAsStateWithLifecycle()
+    val showCopies by viewModel.showCopies.collectAsStateWithLifecycle()
     var showFilterSheet by remember { mutableStateOf(false) }
     var showSearchPopup by remember { mutableStateOf(false) }
     var moreActionsTarget by remember { mutableStateOf<Memo?>(null) }
@@ -279,7 +281,7 @@ fun HomeScreen(
     val hasQuery = uiState.filter.query.trim().isNotBlank()
     val hasTagFilter = uiState.filter.selectedTags.isNotEmpty()
 
-    LaunchedEffect(mode, uiState.filter.query, uiState.filter.selectedTags) {
+    LaunchedEffect(mode, uiState.filter, showCopies) {
         if (!selectionState.selectionMode) return@LaunchedEffect
         selectionState = selectionState.exit()
         moreActionsTarget = null
@@ -296,13 +298,11 @@ fun HomeScreen(
         }
     }
 
-    val activeItems = viewModel.activePaging.collectAsLazyPagingItems()
-    val archivedItems = viewModel.archivedPaging.collectAsLazyPagingItems()
-    val pagingItems =
-        when (mode) {
-            HomeScreenMode.ACTIVE -> activeItems
-            HomeScreenMode.ARCHIVED -> archivedItems
-        }
+    // 只订阅当前页面，避免首页和归档页同时查询、解码和筛选。
+    val pagingItems = when (mode) {
+        HomeScreenMode.ACTIVE -> viewModel.activePaging
+        HomeScreenMode.ARCHIVED -> viewModel.archivedPaging
+    }.collectAsLazyPagingItems()
 
     // 宽屏自适应（M2.4）：按可用宽度 + listLayout 设置决定单列/双列。
     // AUTO=随宽度自适应；SINGLE=强制单列；DOUBLE=强制双列。
@@ -753,6 +753,14 @@ fun HomeScreen(
                 query = uiState.filter.query,
                 regexEnabled = uiState.regexSearchEnabled,
                 errorText = uiState.searchError,
+                copyCount = foldedCopies.values.count {
+                    (it == cc.pscly.onememos.domain.model.MemoServerState.ARCHIVED) == (mode == HomeScreenMode.ARCHIVED)
+                },
+                showCopies = showCopies,
+                onToggleCopies = {
+                    viewModel.toggleCopies()
+                    showSearchPopup = false
+                },
                 onQueryChange = viewModel::setQuery,
                 onClear = { viewModel.setQuery("") },
                 onDismiss = { showSearchPopup = false },
@@ -1092,6 +1100,7 @@ private fun GroupedItemContent(
                 selectionMode = selectionMode,
                 selected = selectionState.selectedIds.contains(memo.uuid),
                 isTodoLinked = viewModel.isTodoLinked(memo),
+                hasLocalVersion = memo.uuid in uiState.versionMemoUuids,
                 isFavorited = viewModel.isFavorited(memo, favoritedMemoUuids),
                 onOpenMemo = {
                     if (selectionMode) {
@@ -1450,6 +1459,9 @@ private fun SearchPopup(
     query: String,
     regexEnabled: Boolean,
     errorText: String?,
+    copyCount: Int,
+    showCopies: Boolean,
+    onToggleCopies: () -> Unit,
     onQueryChange: (String) -> Unit,
     onClear: () -> Unit,
     onDismiss: () -> Unit,
@@ -1495,6 +1507,7 @@ private fun SearchPopup(
                             .heightIn(min = InkSpacing.X56)
                             .focusRequester(focusRequester),
                         value = queryValue,
+                        placeholder = { Text("搜索正文或 #标签") },
                         onValueChange = { value: TextFieldValue ->
                             queryValue = value
                             if (value.text != query) {
@@ -1555,6 +1568,11 @@ private fun SearchPopup(
                         shape = RoundedCornerShape(InkShape.RadiusL),
                     )
 
+                    if (copyCount > 0) {
+                        TextButton(onClick = onToggleCopies) {
+                            Text(if (showCopies) "收起 $copyCount 条重复副本" else "显示已收起的 $copyCount 条重复副本")
+                        }
+                    }
                     if (!errorText.isNullOrBlank()) {
                         Text(
                             text = errorText,
@@ -1564,7 +1582,7 @@ private fun SearchPopup(
                     }
 
                     Text(
-                        text = "支持：#标签；多词空格分隔。${if (regexEnabled) "已开启正则模式（设置里可关闭）" else ""}",
+                        text = if (regexEnabled) "已开启正则搜索，可在设置中关闭" else "用空格分隔多个关键词，可搭配 #标签 搜索",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.outline,
                         maxLines = 2,

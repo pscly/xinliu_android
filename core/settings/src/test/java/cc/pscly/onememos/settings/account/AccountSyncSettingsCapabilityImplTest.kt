@@ -16,8 +16,8 @@ import cc.pscly.onememos.domain.model.LoginMode
 import cc.pscly.onememos.domain.model.MemoVisibility
 import cc.pscly.onememos.domain.model.QuickInsertTimeFormat
 import cc.pscly.onememos.domain.model.SyncWorkState
-import cc.pscly.onememos.domain.model.ThemeMode
 import cc.pscly.onememos.domain.model.ThemeDescriptor
+import cc.pscly.onememos.domain.model.ThemeMode
 import cc.pscly.onememos.domain.model.ThemePalette
 import cc.pscly.onememos.domain.model.TodoReminderMode
 import cc.pscly.onememos.domain.repository.SettingsRepository
@@ -26,21 +26,19 @@ import cc.pscly.onememos.domain.settings.AccountSyncSettingsCommand
 import cc.pscly.onememos.domain.settings.AccountSyncSettingsResult
 import cc.pscly.onememos.domain.settings.FullResyncProgress
 import cc.pscly.onememos.domain.settings.SettingsCapabilityError
-import cc.pscly.onememos.domain.sync.SyncScheduler
 import cc.pscly.onememos.domain.sync.FullResyncScheduleResult
+import cc.pscly.onememos.domain.sync.SyncScheduler
 import cc.pscly.onememos.domain.sync.SyncStatusMonitor
 import cc.pscly.onememos.domain.sync.TodoReminderScheduler
-import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -49,6 +47,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import retrofit2.Response
+import java.util.concurrent.CancellationException
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
@@ -423,6 +423,33 @@ class AccountSyncSettingsCapabilityImplTest {
             assertEquals(1, harness.reminderScheduler.calls.get())
         }
 
+    @Test
+    fun cdnSwitchOnlyAppliesToKnownEndpointsAndKeepsAccount() = runBlocking {
+        val harness = Harness()
+        val before = AppSettings(serverUrl = "https://me.pscly.cc/", token = "test", currentUserCreator = "users/1")
+        harness.settings.value = before
+        assertEquals(false, harness.capability.observe().first().cdnEnabled)
+        assertEquals(before, harness.settings.value)
+        val enable = AccountSyncSettingsCommand.SetCdnEnabled(true)
+        assertEquals(AccountSyncSettingsResult.Success, harness.capability.execute(enable))
+        assertEquals(before.copy(serverUrl = "https://me.pscly.net/"), harness.settings.value)
+        assertEquals(true, harness.capability.observe().first().cdnEnabled)
+        harness.capability.execute(AccountSyncSettingsCommand.SetCdnEnabled(false))
+        assertEquals(before, harness.settings.value)
+        assertEquals(2, harness.syncScheduler.syncCalls.get())
+        for (url in listOf("https://custom.invalid", "https://me.pscly.cc/path", "https://me.pscly.net.example")) {
+            harness.settings.value = before.copy(serverUrl = url)
+            assertEquals(null, harness.capability.observe().first().cdnEnabled)
+            assertEquals(AccountSyncSettingsResult.Failure(SettingsCapabilityError.InvalidInput), harness.capability.execute(enable))
+            assertEquals(url, harness.settings.value.serverUrl)
+        }
+        harness.settings.value = before
+        harness.global.value = GlobalSyncState(workState = SyncWorkState.RUNNING)
+        assertEquals(AccountSyncSettingsResult.Failure(SettingsCapabilityError.AlreadyRunning), harness.capability.execute(enable))
+        assertEquals(before, harness.settings.value)
+        assertEquals(2, harness.syncScheduler.syncCalls.get())
+    }
+
     private class Harness(
         holdMs: Long = 0L,
         fullResyncHandoff: CompletableDeferred<Unit>? = null,
@@ -468,7 +495,9 @@ class AccountSyncSettingsCapabilityImplTest {
 
         override suspend fun setWelcomeCompleted(completed: Boolean) = Unit
 
-        override suspend fun setServerUrl(url: String) = Unit
+        override suspend fun setServerUrl(url: String) {
+            flow.value = flow.value.copy(serverUrl = url)
+        }
 
         override suspend fun setToken(token: String) {
             this.token = token

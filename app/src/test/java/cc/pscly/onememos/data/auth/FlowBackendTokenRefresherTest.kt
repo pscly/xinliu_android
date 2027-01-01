@@ -22,8 +22,8 @@ import cc.pscly.onememos.domain.model.AppSettings
 import cc.pscly.onememos.domain.model.FullSyncStage
 import cc.pscly.onememos.domain.model.LoginMode
 import cc.pscly.onememos.domain.model.MemoVisibility
-import cc.pscly.onememos.domain.model.ThemeMode
 import cc.pscly.onememos.domain.model.ThemeDescriptor
+import cc.pscly.onememos.domain.model.ThemeMode
 import cc.pscly.onememos.domain.model.ThemePalette
 import cc.pscly.onememos.domain.model.TodoReminderMode
 import cc.pscly.onememos.domain.repository.SettingsRepository
@@ -128,6 +128,22 @@ class FlowBackendTokenRefresherTest {
             assertEquals("new-token", settingsRepository.snapshot.token)
             assertEquals("users/existing", settingsRepository.snapshot.currentUserCreator)
         }
+
+    @Test
+    fun explicitCdnSurvivesRefreshEvenIfBackendAdvertisesOldAddress() = runBlocking {
+        val repository = FakeSettingsRepository(
+            AppSettings(loginMode = LoginMode.BACKEND, dev2Unlocked = true, serverUrl = "https://me.pscly.net/"),
+        )
+        val storage = FlowBackendCredentialStorage(context).apply { clear(); set("alice", "test") }
+        val refresher = FlowBackendTokenRefresher(
+            repository,
+            FakeFlowBackendApi(Response.success(FlowAuthResponse(token = "test", serverUrl = "https://me.pscly.cc/"))),
+            storage,
+            MemosCurrentUserResolver(RecordingMemosApi()),
+        )
+        refresher.refreshIfPossible()
+        assertEquals("https://me.pscly.net/", repository.snapshot.serverUrl)
+    }
 
     private class FakeFlowBackendApi(
         private val response: Response<FlowAuthResponse>,

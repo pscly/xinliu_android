@@ -5,6 +5,17 @@ import org.junit.Test
 
 class MemoTextSimilarityTest {
     @Test
+    fun sameText_ignoresPastedBomInvisibleSpaceAndOuterBlankLines() {
+        assertEquals(MemoTextRelation.SAME, MemoTextSimilarity.relation("\uFEFF\n今天\u200B记录\n\n", "今天记录"))
+    }
+
+    @Test
+    fun longTextWithTwoSmallEdits_isSimilar() {
+        val text = "项目的长文内容。".repeat(2000)
+        assertEquals(MemoTextRelation.SIMILAR, MemoTextSimilarity.relation("甲" + text + "乙", "丙" + text + "丁"))
+    }
+
+    @Test
     fun sameText_ignoresUnicodeFormLineEndingsAndTrailingWhitespace() {
         assertEquals(
             MemoTextRelation.SAME,

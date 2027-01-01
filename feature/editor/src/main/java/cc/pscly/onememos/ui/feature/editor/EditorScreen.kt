@@ -3,6 +3,7 @@
 package cc.pscly.onememos.ui.feature.editor
 
 import android.content.Intent
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -10,6 +11,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,16 +20,15 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -35,10 +36,10 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.ChevronLeft
-import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardHide
@@ -57,18 +58,18 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -91,34 +92,34 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cc.pscly.onememos.core.network.MemosUrls
 import cc.pscly.onememos.domain.model.MemoServerState
-import cc.pscly.onememos.domain.model.SyncStatus
 import cc.pscly.onememos.domain.model.MemoSyncConflict
+import cc.pscly.onememos.domain.model.SyncStatus
 import cc.pscly.onememos.domain.tag.TagExtractor
 import cc.pscly.onememos.domain.tag.TagStat
+import cc.pscly.onememos.navigation.memoSharedBounds
 import cc.pscly.onememos.ui.component.ImageViewerDialog
 import cc.pscly.onememos.ui.component.InkCard
 import cc.pscly.onememos.ui.component.InkEditorToolbar
+import cc.pscly.onememos.ui.component.InkRetryBanner
 import cc.pscly.onememos.ui.component.ScrollPaper
-import cc.pscly.onememos.ui.markdown2.MikepenzMarkdown
 import cc.pscly.onememos.ui.component.SealButton
 import cc.pscly.onememos.ui.component.SealStampOverlay
 import cc.pscly.onememos.ui.component.TagChip
 import cc.pscly.onememos.ui.component.TagFilterBottomSheet
 import cc.pscly.onememos.ui.filter.MemoFilter
 import cc.pscly.onememos.ui.filter.TagMatchMode
+import cc.pscly.onememos.ui.markdown2.MikepenzMarkdown
 import cc.pscly.onememos.ui.theme.InkBorder
 import cc.pscly.onememos.ui.theme.InkShape
 import cc.pscly.onememos.ui.theme.InkSpacing
 import cc.pscly.onememos.ui.theme.LocalReadingConfig
+import cc.pscly.onememos.ui.theme.PaperInkAlertDialog
+import cc.pscly.onememos.ui.theme.PaperInkTopAppBar
 import cc.pscly.onememos.ui.util.DateTimeFormatter
 import cc.pscly.onememos.ui.util.LeadingTimeStamp
 import cc.pscly.onememos.ui.util.rememberOneMemosHaptics
 import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
-import cc.pscly.onememos.ui.theme.PaperInkTopAppBar
-import cc.pscly.onememos.ui.component.InkRetryBanner
-import cc.pscly.onememos.navigation.memoSharedBounds
-import cc.pscly.onememos.ui.theme.PaperInkAlertDialog
 
 @Composable
 fun EditorScreen(
@@ -131,6 +132,13 @@ fun EditorScreen(
     val context = LocalContext.current
     val haptics = rememberOneMemosHaptics()
 
+    var showUnsaved by rememberSaveable(memoUuid) { mutableStateOf(false) }
+    var showVersions by rememberSaveable(memoUuid) { mutableStateOf(false) }
+    fun requestBack() {
+        if (uiState.isSaving) return
+        if (uiState.hasUnsavedChanges) showUnsaved = true else onBack()
+    }
+    BackHandler(enabled = uiState.isSaving || uiState.hasUnsavedChanges) { requestBack() }
     var showStamp by remember { mutableStateOf(false) }
     var stampText by remember { mutableStateOf("已记") }
     var showArchiveConfirm by remember { mutableStateOf(false) }
@@ -170,7 +178,31 @@ fun EditorScreen(
     val isWideEditor = LocalConfiguration.current.screenWidthDp >= DualPaneMinWidthDp
     val effectiveDualPane = uiState.canEdit && dualPaneEnabled && isWideEditor
 
-    val memoTags = remember(uiState.tagSourceText) { TagExtractor.extractAll(uiState.tagSourceText) }
+    // 正文标签只在查看态展示，输入时无需每个字符重扫全文。
+    val memoTags = if (uiState.canEdit) emptyList() else remember(uiState.tagSourceText) {
+        TagExtractor.extractAll(uiState.tagSourceText)
+    }
+    if (showUnsaved) {
+        UnsavedEditorDialog(
+            canSave = uiState.canSave,
+            onSave = { showUnsaved = false; viewModel.save() },
+            onDiscard = { showUnsaved = false; onBack() },
+            onDismiss = { showUnsaved = false },
+        )
+    }
+    if (showVersions && uiState.localVersions.isNotEmpty()) {
+        LocalVersionsDialog(
+            current = uiState.tagSourceText,
+            versions = uiState.localVersions,
+            canRestore = !uiState.hasUnsavedChanges && !uiState.isSaving && uiState.syncStatus != SyncStatus.SYNCING,
+            onRestore = {
+                viewModel.restoreVersion(it)
+                previewEnabled = false
+                showVersions = false
+            },
+            onDismiss = { showVersions = false },
+        )
+    }
 
     LaunchedEffect(uiState.attachments.size) {
         if (uiState.attachments.size < 2) {
@@ -178,7 +210,14 @@ fun EditorScreen(
         }
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(viewModel) {
+        // “已记”动画中重建 Activity 时，原协程可能已取走保存事件。
+        // 落库后才会清除未保存标记，重建时可直接返回；写入中仍等待结果。
+        val current = viewModel.uiState.value
+        if (current.isSaving && !current.hasUnsavedChanges) {
+            onBack()
+            return@LaunchedEffect
+        }
         viewModel.events.collect { event ->
             suspend fun playStampAndBack(text: String) {
                 val holdMs = uiState.sealStampDurationMs.coerceIn(200, 2000)
@@ -388,7 +427,7 @@ fun EditorScreen(
                     )
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = ::requestBack, enabled = !uiState.isSaving) {
                         Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
                     }
                 },
@@ -406,13 +445,18 @@ fun EditorScreen(
                             }
                         }
                     }
-                    val canShare = !uiState.uuid.isNullOrBlank()
+                    if (uiState.canEdit) {
+                        TextButton(enabled = uiState.canSave, onClick = viewModel::save) {
+                            Text("保存")
+                        }
+                    }
+                    val canShare = !uiState.uuid.isNullOrBlank() && !uiState.isSaving
                     if (canShare) {
                         IconButton(onClick = { onOpenShareCard(uiState.uuid.orEmpty()) }) {
                             Icon(imageVector = Icons.Filled.Share, contentDescription = "墨迹卡片")
                         }
                     }
-                    if (isReadonlyViewing) {
+                    if (isReadonlyViewing || (isArchived && !uiState.hasUnsavedChanges && !uiState.isSaving)) {
                         if (isArchived) {
                             IconButton(
                                 onClick = { showUnarchiveConfirm = true },
@@ -472,18 +516,26 @@ fun EditorScreen(
                     return@Column
                 }
 
+                if (!uiState.saveError.isNullOrBlank()) {
+                    InkRetryBanner(message = uiState.saveError.orEmpty(), retryLabel = "重新保存", onRetry = viewModel::save)
+                }
+                if (uiState.localVersions.isNotEmpty() && !uiState.hasUnsavedChanges && !uiState.isSaving) {
+                    TextButton(onClick = { showVersions = true }) {
+                        Text("查看本地版本（${uiState.localVersions.size}）")
+                    }
+                }
                 if (uiState.syncStatus == SyncStatus.FAILED && !uiState.lastSyncError.isNullOrBlank()) {
                     val pendingConflict = MemoSyncConflict.isPending(uiState.lastSyncError)
-                    InkRetryBanner(
-                        message =
-                            if (pendingConflict) {
-                                "已保留本地版本，${uiState.lastSyncError.orEmpty().removePrefix(MemoSyncConflict.ERROR_PREFIX)}"
-                            } else {
-                                "同步失败：${uiState.lastSyncError}"
-                            },
-                        retryLabel = if (pendingConflict) "上传本地版本" else "重试同步",
-                        onRetry = viewModel::retrySync,
-                    )
+                    if (pendingConflict && uiState.hasUnsavedChanges) {
+                        Text("保存后可选择上传这条本地记录", style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        InkRetryBanner(
+                            message = if (pendingConflict) "此版本只保存在本机，上传后将成为独立记录。"
+                                else "同步失败，${uiState.lastSyncError}",
+                            retryLabel = if (pendingConflict) "上传本地版本" else "重试同步",
+                            onRetry = viewModel::retrySync,
+                        )
+                    }
                 }
 
                 if (isReadonlyViewing && isArchived) {
@@ -826,7 +878,8 @@ fun EditorScreen(
                                 SealButton(
                                     text = "录",
                                     size = InkSpacing.SealIconSize,
-                                    enabled = !uiState.isSaving,
+                                    enabled = uiState.canSave,
+                                    contentDescription = "保存随笔",
                                     emphasized = uiState.hasUnsavedChanges,
                                     onClick = viewModel::save,
                                 )

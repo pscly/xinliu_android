@@ -7,7 +7,6 @@ import androidx.lifecycle.viewModelScope
 import androidx.paging.PagingData
 import androidx.paging.cachedIn
 import androidx.paging.filter
-import cc.pscly.onememos.feature.home.BuildConfig
 import cc.pscly.onememos.core.network.MemosUrls
 import cc.pscly.onememos.domain.model.AppSettings
 import cc.pscly.onememos.domain.model.CollectionItemType
@@ -15,7 +14,7 @@ import cc.pscly.onememos.domain.model.GlobalSyncState
 import cc.pscly.onememos.domain.model.ListLayout
 import cc.pscly.onememos.domain.model.LoginMode
 import cc.pscly.onememos.domain.model.Memo
-import cc.pscly.onememos.domain.model.MemoVisibility
+import cc.pscly.onememos.domain.model.MemoServerState
 import cc.pscly.onememos.domain.model.SwipeAction
 import cc.pscly.onememos.domain.repository.CollectionsRepository
 import cc.pscly.onememos.domain.repository.MemoBrowseScope
@@ -28,19 +27,19 @@ import cc.pscly.onememos.domain.sync.TodoReminderScheduler
 import cc.pscly.onememos.domain.sync.TodoSyncScheduler
 import cc.pscly.onememos.domain.tag.TagExtractor
 import cc.pscly.onememos.domain.tag.TagStat
-import cc.pscly.onememos.domain.tag.TagStats
+import cc.pscly.onememos.domain.util.MemoRelationToggle
+import cc.pscly.onememos.domain.util.XinliuRelationMarker
+import cc.pscly.onememos.domain.util.favoriteToast
+import cc.pscly.onememos.domain.util.todoToast
+import cc.pscly.onememos.feature.home.BuildConfig
 import cc.pscly.onememos.ui.filter.MemoFilter
 import cc.pscly.onememos.ui.filter.MemoFilterStore
 import cc.pscly.onememos.ui.filter.TagMatchMode
-import cc.pscly.onememos.domain.util.todoToast
-import cc.pscly.onememos.domain.util.favoriteToast
-import cc.pscly.onememos.domain.util.XinliuRelationMarker
-import cc.pscly.onememos.domain.util.MemoRelationToggle
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -52,7 +51,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -64,6 +63,7 @@ data class HomeUiState(
     val isLoggedIn: Boolean = false,
     val collectionsEnabled: Boolean = false,
     val filter: MemoFilter = MemoFilter(),
+    val versionMemoUuids: Set<String> = emptySet(),
     val tagStats: List<TagStat> = emptyList(),
     val regexSearchEnabled: Boolean = false,
     val showTagCountsInFilter: Boolean = true,
@@ -98,7 +98,6 @@ class HomeViewModel @Inject constructor(
     private val collectionsRepository: CollectionsRepository,
     syncStatusMonitor: SyncStatusMonitor,
 ) : ViewModel() {
-    private var creatorHintPushed: Boolean = false
 
     private val relationToggle =
         MemoRelationToggle(
@@ -182,34 +181,42 @@ class HomeViewModel @Inject constructor(
             .flatMapLatest { scope -> homeMemoPagingSource.archived(scope) }
             .cachedIn(viewModelScope)
 
-    val activePaging: Flow<PagingData<Memo>> =
+    val foldedCopies = browseScopeFlow
+        .flatMapLatest(memoRepository::observeFoldedCopies)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+    private val _showCopies = MutableStateFlow(false)
+    val showCopies = _showCopies.asStateFlow()
+
+    fun toggleCopies() {
+        _showCopies.value = !_showCopies.value
+    }
+
+    // 输入框即时反馈，连打时只对最后一次查询重筛分页。清空和标签筛选立即生效。
+    private val pagingFilter = filterStore.state.debounce { if (it.query.isBlank()) 0L else 160L }
+    private val hiddenIds = combine(foldedCopies, showCopies) { copies, show ->
+        if (show) emptySet() else copies.keys
+    }.distinctUntilChanged()
+
+    private fun filtered(base: Flow<PagingData<Memo>>): Flow<PagingData<Memo>> =
         combine(
-            baseActivePaging,
-            filterStore.state,
+            base,
+            pagingFilter,
             settingsRepository.settings.map { it.regexSearchEnabled }.distinctUntilChanged(),
-        ) { paging, filter, regexEnabled ->
-            applyFilterToPaging(paging, filter, regexEnabled)
+            hiddenIds,
+        ) { paging, filter, regexEnabled, hidden ->
+            applyFilterToPaging(paging, filter, regexEnabled, hidden)
         }
 
-    val archivedPaging: Flow<PagingData<Memo>> =
-        combine(
-            baseArchivedPaging,
-            filterStore.state,
-            settingsRepository.settings.map { it.regexSearchEnabled }.distinctUntilChanged(),
-        ) { paging, filter, regexEnabled ->
-            applyFilterToPaging(paging, filter, regexEnabled)
-        }
+    val activePaging = filtered(baseActivePaging)
+    val archivedPaging = filtered(baseArchivedPaging)
 
     val uiState: StateFlow<HomeUiState> =
         combine(
-            // 回填/同步可能短时间内频繁更新 memo 表：适度 debounce，避免反复重算 TagStats 拉高 CPU。
-            memoRepository.observeRecentMemos(limit = 1000).debounce(200),
+            memoRepository.observeTagStats(limit = 1000).onStart { emit(emptyList()) },
             settingsRepository.settings,
             filterStore.state,
-        ) { recent, settings, filter ->
-            Triple(recent, settings, filter)
-        }
-            .mapLatest { (recent, settings, filter) ->
+            memoRepository.observeVersionMemoUuids().onStart { emit(emptySet()) },
+        ) { tagStats, settings, filter, versionMemoUuids ->
             updateStickyRichPreviewPolicy(settings)
             val serverBase = MemosUrls.normalizeServerBase(settings.serverUrl)
             val regexEnabled = settings.regexSearchEnabled
@@ -217,44 +224,6 @@ class HomeViewModel @Inject constructor(
             val showPublicWorkspace = settings.dev2Unlocked && settings.dev2ShowPublicWorkspaceMemos
             val loggedIn = settings.token.isNotBlank()
             val collectionsEnabled = settings.loginMode == LoginMode.BACKEND && loggedIn
-            val myCreator = settings.currentUserCreator.trim()
-
-            // 启动加速：当“只看自己”模式下还没拿到 currentUserCreator 时，尽量用本地缓存推断出唯一 creator。
-            val inferredCreator =
-                if (loggedIn && !showPublicWorkspace && myCreator.isBlank()) {
-                    val candidates =
-                        recent.asSequence()
-                            .filter { !it.serverId.isNullOrBlank() }
-                            .filter { it.visibility != MemoVisibility.PUBLIC }
-                            .mapNotNull { it.creator?.trim()?.takeIf { s -> s.isNotBlank() } }
-                            .distinct()
-                            .take(2)
-                            .toList()
-                    if (candidates.size == 1) candidates.first() else ""
-                } else {
-                    myCreator
-                }
-
-            if (loggedIn && !showPublicWorkspace && myCreator.isBlank() && inferredCreator.isNotBlank() && !creatorHintPushed) {
-                creatorHintPushed = true
-                viewModelScope.launch {
-                    settingsRepository.setCurrentUserCreator(inferredCreator)
-                }
-            }
-
-            fun visible(m: Memo): Boolean {
-                // 开发者模式2：可浏览公开/工作区内容（含他人）。
-                if (showPublicWorkspace) return true
-                // 本地未同步（serverId 为空）一定可见（包括刚创建的工作区笔记）。
-                if (m.serverId.isNullOrBlank()) return true
-                // 默认只看自己的历史：只展示自己创建的内容，并且不展示公开（PUBLIC）。
-                if (m.visibility == MemoVisibility.PUBLIC) return false
-                if (inferredCreator.isBlank()) return false
-                return m.creator == inferredCreator
-            }
-
-            val visibleRecent = recent.filter(::visible)
-            val tagStats = withContext(Dispatchers.Default) { TagStats.build(visibleRecent) }
             val searchError = computeSearchError(filter = filter, regexEnabled = regexEnabled)
 
             HomeUiState(
@@ -263,6 +232,7 @@ class HomeViewModel @Inject constructor(
                 collectionsEnabled = collectionsEnabled,
                 filter = filter,
                 tagStats = tagStats,
+                versionMemoUuids = versionMemoUuids,
                 regexSearchEnabled = regexEnabled,
                 showTagCountsInFilter = showTagCountsInFilter,
                 devAutoTagLineKeywords = settings.devAutoTagLineKeywords,
@@ -541,8 +511,11 @@ private fun applyFilterToPaging(
     paging: PagingData<Memo>,
     filter: MemoFilter,
     regexEnabled: Boolean,
+    hidden: Set<String>,
 ): PagingData<Memo> {
-    if (filter.query.trim().isBlank() && filter.selectedTags.isEmpty()) return paging
+    if (filter.query.isBlank() && filter.selectedTags.isEmpty()) {
+        return if (hidden.isEmpty()) paging else paging.filter { it.uuid !in hidden }
+    }
 
     val queryRaw = filter.query
     val queryTags = TagExtractor.extractAll(queryRaw).toSet()
@@ -571,6 +544,7 @@ private fun applyFilterToPaging(
     val excludeTags = filter.excludeTags
 
     return paging.filter { memo ->
+        if (memo.uuid in hidden) return@filter false
         val textOk =
             if (queryText.isBlank()) {
                 true

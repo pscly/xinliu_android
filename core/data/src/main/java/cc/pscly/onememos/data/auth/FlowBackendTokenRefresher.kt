@@ -52,20 +52,20 @@ class FlowBackendTokenRefresher @Inject constructor(
                 payload?.data?.serverUrl?.trim().orEmpty().ifBlank { payload?.serverUrl?.trim().orEmpty() }
             if (token.isBlank()) return
 
-            // 刷新 token 不应把已有账号迁移到新地址。只有历史配置为空时才采用默认地址。
-            val serverUrl =
-            if (settings.dev2Unlocked) {
-                backendServerUrl.ifBlank { settings.serverUrl }
-            } else {
-                settings.serverUrl.ifBlank { MemosUrls.DEFAULT_MEMOS_SERVER_URL }
+            // 登录请求返回期间可能切换了线路、账号或已退出，不能把旧地址和登录态写回。
+            val latest = settingsRepository.settings.first()
+            if (latest.loginMode != LoginMode.BACKEND || latest.token != settings.token ||
+                latest.currentUserCreator != settings.currentUserCreator
+            ) return
+            val serverUrl = latest.serverUrl.ifBlank {
+                if (latest.dev2Unlocked) backendServerUrl else MemosUrls.DEFAULT_MEMOS_SERVER_URL
             }
-            if (settings.dev2Unlocked && serverUrl.isBlank()) return
-
-            settingsRepository.setServerUrl(serverUrl)
-            settingsRepository.setToken(token)
+            if (serverUrl.isBlank()) return
+            if (serverUrl != latest.serverUrl) settingsRepository.setServerUrl(serverUrl)
+            if (token != latest.token) settingsRepository.setToken(token)
 
             currentUserResolver.resolve(serverUrl, bearerToken = token)?.let { creator ->
-                if (creator.isNotBlank()) {
+                if (creator.isNotBlank() && creator != latest.currentUserCreator) {
                     settingsRepository.setCurrentUserCreator(creator)
                 }
             }

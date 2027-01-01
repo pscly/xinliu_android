@@ -28,7 +28,12 @@ import org.junit.runner.Description
 
 internal class FakeMemoRepository(
     private val memo: Memo,
+    private val failSave: Boolean = false,
 ) : MemoRepository {
+    val saved = mutableListOf<String>()
+    var versions = emptyList<cc.pscly.onememos.domain.model.MemoLocalVersion>()
+    override suspend fun localVersions(uuid: String) = versions
+
     override fun observeMemos(): Flow<List<Memo>> = flowOf(emptyList())
 
     override fun observeArchivedMemos(): Flow<List<Memo>> = flowOf(emptyList())
@@ -64,7 +69,11 @@ internal class FakeMemoRepository(
     override suspend fun createLocalMemo(
         content: String,
         resourceUris: List<String>,
-    ): String = throw NotImplementedError()
+    ): String {
+        if (failSave) error("模拟写入失败")
+        saved += content
+        return "new"
+    }
 
     override suspend fun updateLocalMemo(
         uuid: String,
@@ -76,7 +85,9 @@ internal class FakeMemoRepository(
         uuid: String,
         content: String,
         attachments: List<MemoAttachmentDraft>,
-    ) = Unit
+    ) {
+        saved += content
+    }
 }
 
 internal class FakeSettingsRepository(

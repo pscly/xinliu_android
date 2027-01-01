@@ -192,11 +192,12 @@ internal suspend fun upsertRemoteMemoFromDtoIfSafe(
             memoUuid = entity.uuid,
             existingAttachments = localWithAttachments?.attachments,
         )
-    memoDao.upsertMemoWithAttachments(
-        memo = entity,
+    return memoDao.applyRemoteIfCurrent(
+        expected = local,
+        remote = entity,
         attachments = attachmentEntities,
+        version = null,
     )
-    return true
 }
 
 /**
@@ -239,8 +240,9 @@ internal fun MemoEntity.locationDtoOrNull(): MemoLocationDto? {
     )
 }
 
-internal fun MemoDto.toMemoEntity(existing: MemoEntity?): MemoEntity {    val serverId = name ?: ""
-    val created = parseEpochMillis(displayTime) ?: parseEpochMillis(createTime) ?: System.currentTimeMillis()
+internal fun MemoDto.toMemoEntity(existing: MemoEntity?): MemoEntity {
+    val serverId = name ?: ""
+    val created = parseEpochMillis(displayTime) ?: parseEpochMillis(createTime) ?: existing?.createdAt ?: System.currentTimeMillis()
     val updated = parseEpochMillis(updateTime) ?: created
     val contentText = content.orEmpty()
     val derived = MemoDerivedFieldsDeriver.derive(content = contentText)

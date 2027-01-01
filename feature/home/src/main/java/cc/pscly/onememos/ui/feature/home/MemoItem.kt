@@ -47,10 +47,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import cc.pscly.onememos.core.network.MemosUrls
 import cc.pscly.onememos.domain.derived.MarkdownDeriver
-import cc.pscly.onememos.domain.util.XinliuRelationMarker
 import cc.pscly.onememos.domain.model.Memo
 import cc.pscly.onememos.domain.model.SyncStatus
 import cc.pscly.onememos.domain.tag.TagExtractor
+import cc.pscly.onememos.domain.util.XinliuRelationMarker
 import cc.pscly.onememos.ui.component.InkCard
 import cc.pscly.onememos.ui.component.MarkdownPreview
 import cc.pscly.onememos.ui.component.TagChip
@@ -74,6 +74,7 @@ internal fun MemoItem(
     selectionMode: Boolean,
     selected: Boolean,
     isTodoLinked: Boolean = false,
+    hasLocalVersion: Boolean = false,
     isFavorited: Boolean = false,
     onOpenMemo: () -> Unit,
     onLongShare: () -> Unit,
@@ -106,12 +107,12 @@ internal fun MemoItem(
     val cardShape = InkShape.Card
     MaterialTheme(colorScheme = cardScheme) {
     val cardContentDescription =
-        remember(memo, selectionMode, selected) {
+        remember(memo, selectionMode, selected, hasLocalVersion) {
             MemoItemTalkBack.contentDescription(
                 memo = memo,
                 selectionMode = selectionMode,
                 selected = selected,
-            )
+            ) + (if (hasLocalVersion) "，有本地版本可查看" else "")
         }
     val timeLabel = DateTimeFormatter.formatHm(memo.createdAt)
     val statusText =
@@ -325,6 +326,10 @@ internal fun MemoItem(
                     color = metaMutedColor,
                     maxLines = 1,
                 )
+            }
+            if (hasLocalVersion) {
+                Spacer(modifier = Modifier.width(InkSpacing.X6))
+                Text("本地版本", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
             }
             if (showSyncStatus) {
                 Spacer(modifier = Modifier.width(InkSpacing.X8))

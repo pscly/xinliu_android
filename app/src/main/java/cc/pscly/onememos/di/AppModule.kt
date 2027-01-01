@@ -7,9 +7,9 @@ import cc.pscly.onememos.core.database.dao.CollectionDao
 import cc.pscly.onememos.core.database.dao.MemoDao
 import cc.pscly.onememos.core.database.dao.TodoDao
 import cc.pscly.onememos.core.database.dao.TodoSyncDao
-import cc.pscly.onememos.data.cache.CacheRepositoryImpl
 import cc.pscly.onememos.data.auth.FlowBackendCredentialStorage
 import cc.pscly.onememos.data.auth.FlowBackendOwnerKeyProvider
+import cc.pscly.onememos.data.cache.CacheRepositoryImpl
 import cc.pscly.onememos.data.repository.CollectionsRepositoryImpl
 import cc.pscly.onememos.data.repository.MemoRepositoryImpl
 import cc.pscly.onememos.data.repository.TodoRepositoryImpl
@@ -50,6 +50,7 @@ object AppModule {
                 OneMemosDatabase.MIGRATION_9_10,
                 OneMemosDatabase.MIGRATION_10_11,
                 OneMemosDatabase.MIGRATION_11_12,
+                OneMemosDatabase.MIGRATION_12_13,
             )
             .build()
 

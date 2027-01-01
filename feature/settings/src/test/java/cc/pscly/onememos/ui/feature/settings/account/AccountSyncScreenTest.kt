@@ -45,6 +45,27 @@ class AccountSyncScreenTest {
     val composeRule = createComposeRule()
 
     @Test
+    fun switchingEndpointRequiresConfirmationAndIsNotOfferedForCustomAddresses() {
+        var target: Boolean? = null
+        var state by mutableStateOf(snapshot(AccountSyncHealth.Healthy(100L)))
+        composeRule.setContent {
+            OneMemosTheme {
+                AccountSyncContent(
+                    snapshot = state, onBack = {}, onOpenLogin = {}, onSyncNow = {},
+                    onOpenAccountManagement = {}, onOpenAdvancedSync = {}, onSetCdnEnabled = { target = it },
+                )
+            }
+        }
+        assertTrue(composeRule.onAllNodesWithTag("settings_account_endpoint").fetchSemanticsNodes().isEmpty())
+        state = state.copy(cdnEnabled = false)
+        composeRule.onNodeWithTag("settings_account_endpoint").performScrollTo().performClick()
+        assertEquals(null, target)
+        composeRule.onNodeWithText("me.pscly.net", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("切换并同步").performClick()
+        assertEquals(true, target)
+    }
+
+    @Test
     fun allTenHealthVariants_followUniquePrimaryActionMatrix() {
         val cases =
             listOf(

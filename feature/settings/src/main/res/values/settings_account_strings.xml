@@ -97,4 +97,11 @@
     <string name="settings_account_full_resync_confirm_retry">确认重试</string>
     <string name="settings_account_full_resync_acknowledge">知道了</string>
     <string name="settings_account_cancel">取消</string>
+    <string name="settings_account_endpoint">随笔同步线路</string>
+    <string name="settings_account_cdn">CDN · me.pscly.net</string>
+    <string name="settings_account_legacy">原线路 · me.pscly.cc</string>
+    <string name="settings_account_switch_endpoint">切换随笔同步线路？</string>
+    <string name="settings_account_endpoint_detail">将使用当前账号访问 %1$s 并立即同步。本机笔记会保留，之后可在这里切回。</string>
+    <string name="settings_account_endpoint_busy">请等本次同步结束，再切换到 %1$s。</string>
+    <string name="settings_account_endpoint_confirm">切换并同步</string>
 </resources>

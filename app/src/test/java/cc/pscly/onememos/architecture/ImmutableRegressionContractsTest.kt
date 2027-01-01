@@ -64,10 +64,11 @@ class ImmutableRegressionContractsTest {
             "core/database/src/main/java/cc/pscly/onememos/core/database/OneMemosDatabase.kt",
         )
         val body = dbFile.readText()
-        // 版本号声明形式：version = 12
-        // 1.17.0：新增 memo 位置信息三列（locationLatitude/locationLongitude/locationPlaceholder），
-        // 因此 Room 版本从 11 升到 12，对应 MIGRATION_11_12。
-        assertTrue("Room 版本必须为 12", body.contains(Regex("""version\s*=\s*12""")))
+        assertTrue("Room 版本必须为 13", body.contains(Regex("""version\s*=\s*13,""")))
+        assertTrue("保留位置迁移", body.contains("MIGRATION_11_12"))
+        assertTrue("必须支持从 12 升级并保留随笔", body.contains("Migration(12, 13)"))
+        val module = projectDir.resolve("app/src/main/java/cc/pscly/onememos/di/AppModule.kt").readText()
+        assertTrue("必须注册本地版本迁移", module.contains("OneMemosDatabase.MIGRATION_12_13"))
     }
 
     @Test

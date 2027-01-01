@@ -28,8 +28,12 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -52,6 +56,7 @@ import cc.pscly.onememos.feature.settings.R
 import cc.pscly.onememos.ui.component.InkCard
 import cc.pscly.onememos.ui.component.InkHairlineDivider
 import cc.pscly.onememos.ui.theme.InkSpacing
+import cc.pscly.onememos.ui.theme.PaperInkAlertDialog
 
 @Composable
 fun AccountSyncScreen(
@@ -67,6 +72,7 @@ fun AccountSyncScreen(
         onOpenAccountManagement = viewModel::openAccountManagement,
         onOpenAdvancedSync = viewModel::openAdvancedSync,
         onSetIpv6Enabled = viewModel::setIpv6Enabled,
+        onSetCdnEnabled = viewModel::setCdnEnabled,
     )
 }
 
@@ -79,6 +85,7 @@ fun AccountSyncContent(
     onOpenAccountManagement: () -> Unit,
     onOpenAdvancedSync: () -> Unit,
     onSetIpv6Enabled: (Boolean) -> Unit = {},
+    onSetCdnEnabled: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     AccountPaperPage(modifier = modifier) {
@@ -107,6 +114,7 @@ fun AccountSyncContent(
         NetworkPreferenceBlock(
             snapshot = snapshot,
             onSetIpv6Enabled = onSetIpv6Enabled,
+            onSetCdnEnabled = onSetCdnEnabled,
         )
         NavigationRow(
             title = stringResource(R.string.settings_account_management_title),
@@ -135,8 +143,41 @@ fun AccountSyncContent(
 private fun NetworkPreferenceBlock(
     snapshot: AccountSyncSettingsSnapshot?,
     onSetIpv6Enabled: (Boolean) -> Unit,
+    onSetCdnEnabled: (Boolean) -> Unit,
 ) {
     val busy = snapshot?.commandInFlight != null
+    val cdn = snapshot?.cdnEnabled
+    if (cdn != null) {
+        val switchingAllowed = !busy && snapshot.health != AccountSyncHealth.Syncing &&
+            snapshot.health !is AccountSyncHealth.FullResyncRunning
+        var confirm by remember(cdn) { mutableStateOf(false) }
+        NavigationRow(
+            title = stringResource(R.string.settings_account_endpoint),
+            summary = stringResource(if (cdn) R.string.settings_account_cdn else R.string.settings_account_legacy),
+            onClick = { confirm = true },
+            modifier = Modifier.testTag("settings_account_endpoint"),
+        )
+        if (confirm) {
+            val target = stringResource(if (cdn) R.string.settings_account_legacy else R.string.settings_account_cdn)
+            PaperInkAlertDialog(
+                onDismissRequest = { confirm = false },
+                title = { Text(stringResource(R.string.settings_account_switch_endpoint)) },
+                text = { Text(stringResource(
+                    if (switchingAllowed) R.string.settings_account_endpoint_detail else R.string.settings_account_endpoint_busy,
+                    target,
+                )) },
+                confirmButton = {
+                    TextButton(enabled = switchingAllowed, onClick = {
+                        confirm = false
+                        onSetCdnEnabled(!cdn)
+                    }) { Text(stringResource(R.string.settings_account_endpoint_confirm)) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { confirm = false }) { Text(stringResource(android.R.string.cancel)) }
+                },
+            )
+        }
+    }
     InkCard(modifier = Modifier.testTag("settings_account_network")) {
         Row(
             modifier = Modifier.fillMaxWidth(),

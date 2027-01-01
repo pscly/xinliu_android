@@ -12,6 +12,7 @@ import cc.pscly.onememos.core.database.dao.TodoSyncDao
 import cc.pscly.onememos.core.database.entity.CollectionItemEntity
 import cc.pscly.onememos.core.database.entity.MemoAttachmentEntity
 import cc.pscly.onememos.core.database.entity.MemoEntity
+import cc.pscly.onememos.core.database.entity.MemoLocalVersionEntity
 import cc.pscly.onememos.core.database.entity.TodoItemEntity
 import cc.pscly.onememos.core.database.entity.TodoListEntity
 import cc.pscly.onememos.core.database.entity.TodoOccurrenceEntity
@@ -21,6 +22,7 @@ import cc.pscly.onememos.core.database.entity.TodoSyncStateEntity
 @Database(
     entities = [
         MemoEntity::class,
+        MemoLocalVersionEntity::class,
         MemoAttachmentEntity::class,
 
         TodoListEntity::class,
@@ -31,7 +33,7 @@ import cc.pscly.onememos.core.database.entity.TodoSyncStateEntity
 
         CollectionItemEntity::class,
     ],
-    version = 12,
+    version = 13,
     exportSchema = false,
 )
 @TypeConverters(RoomConverters::class)
@@ -42,6 +44,36 @@ abstract class OneMemosDatabase : RoomDatabase() {
     abstract fun collectionDao(): CollectionDao
 
     companion object {
+        val MIGRATION_12_13 =
+            object : Migration(12, 13) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL(
+                        """
+                        CREATE TABLE IF NOT EXISTS memo_local_versions (
+                            id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                            memoUuid TEXT NOT NULL,
+                            content TEXT NOT NULL,
+                            editedAt INTEGER NOT NULL,
+                            relation TEXT NOT NULL,
+                            attachmentsJson TEXT NOT NULL,
+                            FOREIGN KEY(memoUuid) REFERENCES memos(uuid) ON UPDATE NO ACTION ON DELETE CASCADE
+                        )
+                        """.trimIndent(),
+                    )
+                    db.execSQL("CREATE INDEX IF NOT EXISTS index_memo_local_versions_memoUuid ON memo_local_versions(memoUuid)")
+                    // 老版创建冲突副本后可能在上传前中断。仅隔离带完整系统头、未获得远端编号的记录。
+                    db.execSQL(
+                        """
+                        UPDATE memos
+                        SET syncStatus = 'FAILED', lastSyncError = '冲突待处理：旧版未上传的本地版本'
+                        WHERE (serverId IS NULL OR serverId = '') AND syncStatus != 'SYNCED'
+                          AND content LIKE '【冲突副本】原记录：memos/%' || char(10) ||
+                              '本地编辑时间：%Z' || char(10) || '服务器更新时间：%Z' || char(10) || char(10) || '%'
+                        """.trimIndent(),
+                    )
+                }
+            }
+
         val MIGRATION_3_4 =
             object : Migration(3, 4) {
                 override fun migrate(db: SupportSQLiteDatabase) {

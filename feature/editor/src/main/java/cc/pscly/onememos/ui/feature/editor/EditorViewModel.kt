@@ -1,44 +1,42 @@
 package cc.pscly.onememos.ui.feature.editor
 
+import android.net.Uri
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import android.net.Uri
 import cc.pscly.onememos.core.network.MemosUrls
+import cc.pscly.onememos.domain.location.MemoLocationProvider
+import cc.pscly.onememos.domain.location.NoOpMemoLocationProvider
 import cc.pscly.onememos.domain.model.Memo
-import cc.pscly.onememos.domain.model.MemoVisibility
+import cc.pscly.onememos.domain.model.MemoLocalVersion
 import cc.pscly.onememos.domain.model.QuickInsertTimeFormat
 import cc.pscly.onememos.domain.model.SyncStatus
 import cc.pscly.onememos.domain.repository.CacheRepository
 import cc.pscly.onememos.domain.repository.MemoRepository
-import cc.pscly.onememos.navigation.EditorKey
 import cc.pscly.onememos.domain.repository.SettingsRepository
-import cc.pscly.onememos.domain.location.MemoLocationProvider
-import cc.pscly.onememos.domain.location.NoOpMemoLocationProvider
 import cc.pscly.onememos.domain.sync.SyncScheduler
 import cc.pscly.onememos.domain.tag.TagStat
-import cc.pscly.onememos.domain.tag.TagStats
+import cc.pscly.onememos.navigation.EditorKey
 import cc.pscly.onememos.ui.filter.MemoFilter
 import cc.pscly.onememos.ui.filter.MemoFilterStore
-import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import cc.pscly.onememos.ui.util.AutoTagLineHider
 import cc.pscly.onememos.ui.util.DateTimeFormatter
 import cc.pscly.onememos.ui.util.LeadingTimeStamp
 import cc.pscly.onememos.ui.util.QuickInsertTimeFormatter
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 data class EditorAttachmentUi(
@@ -66,6 +64,8 @@ data class EditorUiState(
     val canEdit: Boolean = true,
     val attachmentsEditable: Boolean = true,
     val isSaving: Boolean = false,
+    val saveError: String? = null,
+    val localVersions: List<MemoLocalVersion> = emptyList(),
     val loadError: String? = null,
     val lastSyncError: String? = null,
     val serverBase: String? = null,
@@ -94,7 +94,10 @@ data class EditorUiState(
     val autoStampLine: String? = null,
     /** 当前是否存在未保存的改动（新建态看是否有正文/附件，编辑态相对加载基线比对）。 */
     val hasUnsavedChanges: Boolean = false,
-)
+) {
+    val canSave: Boolean get() = canEdit && !isSaving && hasUnsavedChanges &&
+        (attachments.isNotEmpty() || !LeadingTimeStamp.bodyIsBlank(content.text))
+}
 
 sealed interface EditorEvent {
     data object Saved : EditorEvent
@@ -139,8 +142,8 @@ class EditorViewModel @Inject constructor(
 
     val uiState: StateFlow<EditorUiState> = _uiState.asStateFlow()
 
-    private val _events = MutableSharedFlow<EditorEvent>(extraBufferCapacity = 1)
-    val events: SharedFlow<EditorEvent> = _events.asSharedFlow()
+    private val _events = Channel<EditorEvent>(Channel.BUFFERED)
+    val events = _events.receiveAsFlow()
 
 
     fun bind(key: EditorKey) {
@@ -149,9 +152,10 @@ class EditorViewModel @Inject constructor(
         val uuid = key.uuid?.trim()?.takeIf { it.isNotBlank() } ?: return
         if (memoLoadStartedFor == uuid) return
         memoLoadStartedFor = uuid
-        _uiState.update { it.copy(uuid = uuid, loadError = null) }
+        _uiState.update { it.copy(uuid = uuid, loadError = null, canEdit = false, attachmentsEditable = false) }
         viewModelScope.launch {
             val memo = memoRepository.getMemo(uuid)
+            if (memoLoadStartedFor != uuid) return@launch
             if (memo == null) {
                 _uiState.update { it.copy(loadError = "记录不存在或已被删除") }
                 return@launch
@@ -173,7 +177,8 @@ class EditorViewModel @Inject constructor(
                     uuid = memo.uuid,
                     serverId = memo.serverId,
                     syncStatus = memo.syncStatus,
-                    content = TextFieldValue(memo.content),
+                    serverState = memo.serverState.name,
+                    content = TextFieldValue(memo.content, TextRange(memo.content.length)),
                     tagSourceText = memo.content,
                     createdAt = memo.createdAt,
                     updatedAt = memo.updatedAt,
@@ -189,6 +194,8 @@ class EditorViewModel @Inject constructor(
             baselineText = _uiState.value.content.text
             baselineAttachmentKeys = attachmentsUi.map { it.key }
             schedulePrefetchAttachmentCache()
+            val versions = memoRepository.localVersions(memo.uuid)
+            if (_uiState.value.uuid == memo.uuid) _uiState.update { it.copy(localVersions = versions) }
         }
     }
 
@@ -200,7 +207,6 @@ class EditorViewModel @Inject constructor(
         memo.serverId.isNullOrBlank() || (memo.syncStatus != SyncStatus.SYNCED && memo.syncStatus != SyncStatus.SYNCING)
 
     private val cachingRemoteNames = mutableSetOf<String>()
-    private var creatorHintPushed: Boolean = false
 
     // 体验优化：标签联想在输入路径会被高频触发；用“首字符分桶”缩小扫描范围。
     // 注意：bucket 内顺序保持为 TagStats.build() 的排序（按数量倒序），保证联想仍然“常用优先”。
@@ -231,7 +237,7 @@ class EditorViewModel @Inject constructor(
      */
     private fun maybeSeedNewMemoStamp() {
         if (stampSeeded) return
-        if (!uuidArg.isNullOrBlank()) return
+        if (!uuidArg.isNullOrBlank() || !_uiState.value.uuid.isNullOrBlank()) return
         val state = _uiState.value
         if (!state.autoInsertTimestamp) return
         if (state.content.text.isNotBlank()) return
@@ -257,6 +263,7 @@ class EditorViewModel @Inject constructor(
     init {
         viewModelScope.launch {
             settingsRepository.settings.collectLatest { settings ->
+                val before = _uiState.value
                 val base = MemosUrls.normalizeServerBase(settings.serverUrl)
                 val keywordsRaw = settings.devAutoTagLineKeywords
                 val showInView = settings.devShowAutoTagLineInView
@@ -280,7 +287,9 @@ class EditorViewModel @Inject constructor(
                 // 设置变更时尽量“就地切换”显示策略：
                 // - 查看态：直接从 tagSourceText 重新生成展示文本
                 // - 编辑态：在不丢用户当前输入的前提下，来回切换显示/隐藏
-                applyAutoTagLineVisibility()
+                if (before.devAutoTagLineKeywords != keywordsRaw || before.devShowAutoTagLineInView != showInView ||
+                    before.devShowAutoTagLineInEdit != showInEdit
+                ) applyAutoTagLineVisibility()
                 // 新建笔记：把自动时间戳先放进输入框，让用户看得见（浅色显示，可手动删除）。
                 maybeSeedNewMemoStamp()
                 // serverBase 变化时，尝试对当前 memo 的远端图片做持久缓存预取（不阻塞 UI）。
@@ -289,48 +298,7 @@ class EditorViewModel @Inject constructor(
         }
 
         viewModelScope.launch {
-            combine(
-                memoRepository.observeAllMemos(),
-                settingsRepository.settings,
-            ) { all, settings ->
-                val loggedIn = settings.token.isNotBlank()
-                val showPublicWorkspace = settings.dev2Unlocked && settings.dev2ShowPublicWorkspaceMemos
-                val myCreator = settings.currentUserCreator.trim()
-
-                val inferredCreator =
-                    if (loggedIn && !showPublicWorkspace && myCreator.isBlank()) {
-                        val candidates =
-                            all.asSequence()
-                                .filter { !it.serverId.isNullOrBlank() }
-                                .filter { it.visibility != MemoVisibility.PUBLIC }
-                                .mapNotNull { it.creator?.trim()?.takeIf { s -> s.isNotBlank() } }
-                                .distinct()
-                                .take(2)
-                                .toList()
-                        if (candidates.size == 1) candidates.first() else ""
-                    } else {
-                        myCreator
-                    }
-
-                if (loggedIn && !showPublicWorkspace && myCreator.isBlank() && inferredCreator.isNotBlank() && !creatorHintPushed) {
-                    creatorHintPushed = true
-                    viewModelScope.launch {
-                        settingsRepository.setCurrentUserCreator(inferredCreator)
-                    }
-                }
-
-                fun visible(m: Memo): Boolean {
-                    if (showPublicWorkspace) return true
-                    if (m.serverId.isNullOrBlank()) return true
-                    if (m.visibility == MemoVisibility.PUBLIC) return false
-                    if (inferredCreator.isBlank()) return false
-                    return m.creator == inferredCreator
-                }
-
-                all.filter(::visible)
-            }.collectLatest { visibleAll ->
-                // 体验优化：标签统计在数据量大时会明显吃 CPU；放到 Default 线程，避免影响主线程输入/动画。
-                val stats = withContext(Dispatchers.Default) { TagStats.build(visibleAll) }
+            memoRepository.observeTagStats().collectLatest { stats ->
                 val names = stats.map { s -> s.name }
                 tagNamesByFirstChar = buildTagNameIndex(names)
                 _uiState.update {
@@ -342,67 +310,8 @@ class EditorViewModel @Inject constructor(
             }
         }
 
-        if (!uuidArg.isNullOrBlank()) {
-            memoLoadStartedFor = uuidArg
-            viewModelScope.launch {
-                val memo = memoRepository.getMemo(uuidArg)
-                if (memo == null) {
-                    _uiState.update { it.copy(loadError = "记录不存在或已被删除") }
-                    return@launch
-                }
-
-                val attachmentsUi =
-                    memo.attachments.map { a ->
-                        EditorAttachmentUi(
-                            key = a.remoteName ?: a.localUri ?: "attachment_${a.id}",
-                            localUri = a.localUri,
-                            cacheUri = a.cacheUri,
-                            remoteName = a.remoteName,
-                            filename = a.filename,
-                            mimeType = a.mimeType,
-                            createdAt = a.createdAt,
-                        )
-                    }
-
-                val text = memo.content
-                val keywords = AutoTagLineHider.parseKeywords(_uiState.value.devAutoTagLineKeywords)
-                val split = AutoTagLineHider.split(text, keywords)
-                _uiState.update {
-                    // 只要 serverId 为空，就说明仍未上传到服务端：必须允许离线反复编辑（避免 syncStatus 误标导致只读）。
-                    val canEdit = isInitiallyEditable(memo)
-                    val showLine =
-                        if (canEdit) {
-                            it.devShowAutoTagLineInEdit
-                        } else {
-                            it.devShowAutoTagLineInView
-                        }
-                    val displayText = if (showLine) text else split.visibleText
-                    baselineText = displayText
-                    baselineAttachmentKeys = attachmentsUi.map { it.key }
-                    it.copy(
-                        uuid = memo.uuid,
-                        serverId = memo.serverId,
-                        syncStatus = memo.syncStatus,
-                        serverState = memo.serverState.name,
-                        createdAt = memo.createdAt,
-                        updatedAt = memo.updatedAt,
-                        content = TextFieldValue(text = displayText, selection = TextRange(displayText.length)),
-                        tagSourceText = text,
-                        hiddenAutoTagLines = split.hiddenLines,
-                        attachments = attachmentsUi,
-                        // 同步中禁止编辑，避免“后台刚写回 SYNCED 覆盖用户新改动”等竞态。
-                        canEdit = canEdit,
-                        attachmentsEditable = canEdit,
-                        lastSyncError = memo.lastSyncError,
-                        hasUnsavedChanges = false,
-                        loadError = null,
-                    )
-                }
-
-                // 打开详情页即开始预取附件持久缓存：用户“看图”的概率最高，且附件数量通常有限。
-                schedulePrefetchAttachmentCache()
-            }
-        }
+        // 深链和列表共用同一加载逻辑，避免遗漏归档状态或本地版本。
+        if (!uuidArg.isNullOrBlank()) bind(EditorKey(uuidArg))
     }
 
     private fun schedulePrefetchAttachmentCache() {
@@ -533,7 +442,7 @@ class EditorViewModel @Inject constructor(
 
     fun onContentChange(value: TextFieldValue) {
         val state = _uiState.value
-        if (!state.canEdit) return
+        if (!state.canEdit || state.isSaving) return
 
         val keywords = AutoTagLineHider.parseKeywords(state.devAutoTagLineKeywords)
         val showLine = state.devShowAutoTagLineInEdit
@@ -635,8 +544,43 @@ class EditorViewModel @Inject constructor(
     }
 
     fun enableEdit() {
-        _uiState.update { it.copy(canEdit = true, attachmentsEditable = true) }
-        applyAutoTagLineVisibility()
+        val state = _uiState.value
+        if (state.canEdit || state.syncStatus == SyncStatus.SYNCING || state.isSaving) return
+        val split = AutoTagLineHider.split(state.tagSourceText, AutoTagLineHider.parseKeywords(state.devAutoTagLineKeywords))
+        val display = if (state.devShowAutoTagLineInEdit) state.tagSourceText else split.visibleText
+        baselineText = display
+        _uiState.update {
+            it.copy(
+                canEdit = true, attachmentsEditable = true, hiddenAutoTagLines = split.hiddenLines,
+                content = TextFieldValue(display, TextRange(display.length)),
+            )
+        }
+    }
+
+    /** 只将版本带回编辑器。用户确认保存之前不改库、不上传、不移除远端附件。 */
+    fun restoreVersion(version: MemoLocalVersion) {
+        val state = _uiState.value
+        if (state.isSaving || state.hasUnsavedChanges || state.syncStatus == SyncStatus.SYNCING ||
+            version !in state.localVersions
+        ) return
+        enableEdit()
+        val extra = version.attachments.mapNotNull { file ->
+            val uri = file.localUri ?: return@mapNotNull null
+            EditorAttachmentUi(uri, uri, null, null, file.filename, file.mimeType, file.createdAt)
+        }
+        val attachments = (state.attachments + extra).distinctBy { it.key }
+        val split = AutoTagLineHider.split(version.content, AutoTagLineHider.parseKeywords(state.devAutoTagLineKeywords))
+        val display = if (state.devShowAutoTagLineInEdit) version.content else split.visibleText
+        _uiState.update {
+            it.copy(
+                content = TextFieldValue(display, TextRange(display.length)),
+                hiddenAutoTagLines = split.hiddenLines,
+                tagSourceText = version.content,
+                attachments = attachments,
+                hasUnsavedChanges = version.content != state.tagSourceText || attachments != state.attachments,
+                saveError = null,
+            )
+        }
     }
 
     fun removeAttachment(key: String) {
@@ -675,7 +619,8 @@ class EditorViewModel @Inject constructor(
         }
         viewModelScope.launch {
             memoRepository.retryMemoSync(uuid)
-            syncScheduler.requestImmediateSync()
+            val memo = memoRepository.getMemo(uuid) ?: return@launch
+            _uiState.update { it.copy(syncStatus = memo.syncStatus, lastSyncError = memo.lastSyncError) }
         }
     }
 
@@ -683,7 +628,7 @@ class EditorViewModel @Inject constructor(
         val uuid = _uiState.value.uuid ?: return
         viewModelScope.launch {
             memoRepository.archiveMemo(uuid)
-            _events.tryEmit(EditorEvent.Archived)
+            _events.trySend(EditorEvent.Archived)
         }
     }
 
@@ -691,22 +636,21 @@ class EditorViewModel @Inject constructor(
         val uuid = _uiState.value.uuid ?: return
         viewModelScope.launch {
             memoRepository.unarchiveMemo(uuid)
-            _events.tryEmit(EditorEvent.Unarchived)
+            _events.trySend(EditorEvent.Unarchived)
         }
     }
 
     fun applyFilter(filter: MemoFilter) {
         filterStore.setFilter(filter)
-        _events.tryEmit(EditorEvent.FilterApplied)
+        _events.trySend(EditorEvent.FilterApplied)
     }
 
     fun save() {
         val state = _uiState.value
-        if (!state.canEdit) return
-        if (state.isSaving) return
-
+        if (!state.canSave) return
+        // 写入完成后的印章动画期间仍保持禁用，防止重复创建。
+        _uiState.update { it.copy(isSaving = true, saveError = null) }
         viewModelScope.launch {
-            _uiState.update { it.copy(isSaving = true) }
             try {
                 val keywords = AutoTagLineHider.parseKeywords(state.devAutoTagLineKeywords)
                 val raw =
@@ -722,7 +666,7 @@ class EditorViewModel @Inject constructor(
                     }
                 val localUris = state.attachments.mapNotNull { it.localUri }
                 // 只有自动时间戳、没有正文与附件时视为“空内容”，不落库（避免产生空笔记）。
-                if (LeadingTimeStamp.bodyIsBlank(raw) && localUris.isEmpty()) {
+                if (LeadingTimeStamp.bodyIsBlank(raw) && state.attachments.isEmpty()) {
                     _uiState.update { it.copy(isSaving = false) }
                     return@launch
                 }
@@ -767,9 +711,12 @@ class EditorViewModel @Inject constructor(
                             },
                     )
                 }
-                _events.tryEmit(EditorEvent.Saved)
-            } finally {
-                _uiState.update { it.copy(isSaving = false) }
+                _uiState.update { it.copy(hasUnsavedChanges = false) }
+                _events.trySend(EditorEvent.Saved)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _uiState.update { it.copy(isSaving = false, saveError = "未能保存，内容仍在编辑器中。") }
             }
         }
     }

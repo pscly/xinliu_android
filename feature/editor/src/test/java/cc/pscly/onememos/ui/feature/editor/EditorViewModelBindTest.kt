@@ -50,7 +50,7 @@ class EditorViewModelBindTest(
                     content = "body",
                     createdAt = 1L,
                     updatedAt = 2L,
-                    serverState = MemoServerState.NORMAL,
+                    serverState = MemoServerState.ARCHIVED,
                     visibility = MemoVisibility.PRIVATE,
                     pinned = false,
                     syncStatus = syncStatus,
@@ -77,6 +77,7 @@ class EditorViewModelBindTest(
                     viewModel.uiState.value.loadError == null
             }
             val state = viewModel.uiState.value
+            assertEquals(MemoServerState.ARCHIVED.name, state.serverState)
             assertEquals(
                 "case=$caseName serverId=$serverId syncStatus=$syncStatus canEdit",
                 expectedCanEdit,

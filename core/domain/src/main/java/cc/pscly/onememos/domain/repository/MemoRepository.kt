@@ -2,10 +2,24 @@ package cc.pscly.onememos.domain.repository
 
 import cc.pscly.onememos.domain.model.Memo
 import cc.pscly.onememos.domain.model.MemoAttachmentDraft
+import cc.pscly.onememos.domain.model.MemoLocalVersion
 import cc.pscly.onememos.domain.model.MemoLocation
+import cc.pscly.onememos.domain.model.MemoServerState
+import cc.pscly.onememos.domain.tag.TagStat
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 
 interface MemoRepository {
+    /** 历史同步副本仅在列表中折叠，不能修改原记录或服务端。 */
+    fun observeFoldedCopies(scope: MemoBrowseScope): Flow<Map<String, MemoServerState>> = flowOf(emptyMap())
+
+    /** 标签联想默认统计全部可见记录，首页只需最近一部分。 */
+    fun observeTagStats(limit: Int? = null): Flow<List<TagStat>> = flowOf(emptyList())
+
+    suspend fun localVersions(uuid: String): List<MemoLocalVersion> = emptyList()
+
+    fun observeVersionMemoUuids(): Flow<Set<String>> = flowOf(emptySet())
+
     fun observeMemos(): Flow<List<Memo>>
 
     fun observeArchivedMemos(): Flow<List<Memo>>

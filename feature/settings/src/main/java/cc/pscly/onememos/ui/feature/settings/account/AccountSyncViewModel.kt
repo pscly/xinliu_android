@@ -14,7 +14,6 @@ import cc.pscly.onememos.ui.feature.settings.common.SettingsConfirmation
 import cc.pscly.onememos.ui.feature.settings.common.SettingsMessage
 import cc.pscly.onememos.ui.feature.settings.common.SettingsUiEvent
 import dagger.hilt.android.lifecycle.HiltViewModel
-import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -22,6 +21,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import javax.inject.Inject
 
 /**
  * 账号同步 UI 状态。
@@ -110,6 +110,10 @@ class AccountSyncViewModel @Inject constructor(
         execute(AccountSyncSettingsCommand.SetIpv6Enabled(enabled = enabled))
     }
 
+    fun setCdnEnabled(enabled: Boolean) {
+        execute(AccountSyncSettingsCommand.SetCdnEnabled(enabled))
+    }
+
     private fun execute(command: AccountSyncSettingsCommand) {
         viewModelScope.launch {
             when (val result = capability.execute(command)) {
@@ -129,6 +133,7 @@ class AccountSyncViewModel @Inject constructor(
     private fun onCommandSuccess(command: AccountSyncSettingsCommand) {
         _uiState.update { current ->
             when (command) {
+                is AccountSyncSettingsCommand.SetCdnEnabled,
                 AccountSyncSettingsCommand.SyncNow -> current.copy(syncError = null)
                 is AccountSyncSettingsCommand.ChangePassword ->
                     current.copy(
@@ -150,6 +155,7 @@ class AccountSyncViewModel @Inject constructor(
     ) {
         _uiState.update { current ->
             when (command) {
+                is AccountSyncSettingsCommand.SetCdnEnabled,
                 AccountSyncSettingsCommand.SyncNow -> current.copy(syncError = error)
                 is AccountSyncSettingsCommand.ChangePassword -> current.copy(passwordError = error)
                 AccountSyncSettingsCommand.Logout -> current.copy(logoutError = error)
