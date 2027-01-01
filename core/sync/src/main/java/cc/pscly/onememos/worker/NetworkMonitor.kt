@@ -29,16 +29,35 @@ class NetworkMonitor @Inject constructor(
 
     private val callback =
         object : ConnectivityManager.NetworkCallback() {
+            // 默认网络的回调串行到达。后台启动时同步查询可能仍返回空，
+            // 回到前台也可能只有解除限制的通知，没有新的 onAvailable。
+            private var current: Network? = null
+            private var hasInternet = false
+            private var blocked = false
+
             override fun onAvailable(network: Network) {
-                _isOnline.value = checkOnline()
+                current = network
+                hasInternet = false
+                blocked = false
+                // 等待紧跟的能力通知，切换网络时不短暂闪出离线提示。
             }
 
             override fun onLost(network: Network) {
-                _isOnline.value = checkOnline()
+                if (current != network) return
+                current = null
+                _isOnline.value = false
             }
 
             override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
-                _isOnline.value = checkOnline()
+                if (current != network) return
+                hasInternet = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                _isOnline.value = hasInternet && !blocked
+            }
+
+            override fun onBlockedStatusChanged(network: Network, blocked: Boolean) {
+                if (current != network) return
+                this.blocked = blocked
+                _isOnline.value = hasInternet && !blocked
             }
         }
 
